@@ -25,6 +25,8 @@ from .crypto_analysis import COMPLEX, FAILED
 from .weakness import CHECK, FOUND, Step, Weakness
 from .weakness_meaning import (
     MAX_EACH,
+    MONGO_WRITES,
+    PRISMA_WRITES,
     REPLIES,
     UNKNOWN_SCHEMA,
     Cls,
@@ -326,6 +328,7 @@ class Judge:
             for body in values.bodies
             if not body.inner
         ]
+        self.ends = self.find_ends()
         # What a request reaches comes first, in case that the time is not enough.
         bodies.sort(key=lambda found: not self.reached(*found))
         # Functions with much to follow come again, when all others had their turn.
@@ -348,6 +351,89 @@ class Judge:
         self.forms.finish(Context)
         self.finish_shared()
         return [*self.found.values()]
+
+    def find_ends(self):
+        """The functions from which something can be reached that this reports.
+
+        A call counts for every function of its name, wherever that is, and one whose
+        name says nothing counts as an end. So this leaves out too little, never too much.
+        """
+        known = {name for model in self.models.all for name in model.names}
+        named, callers, ends = {}, {}, []
+        for path, values in self.app.items():
+            known |= {n for n, c in values.classes.items() if "Meta" in c.fields}
+            for name, value in values.names.items():
+                if value and value[0] == "func":
+                    named.setdefault(name, []).append((path, value[1]))
+            for body in values.bodies:
+                named.setdefault(body.name, []).append((path, body.number))
+                if body.name in ("constructor", "__init__") and body.owner:
+                    named.setdefault(body.owner, []).append((path, body.number))
+        for path, values in self.app.items():
+            for body in values.bodies:
+                key = path, body.number
+                found, names, inside = self.mentions(body, known)
+                if found:
+                    ends.append(key)
+                for name in names:
+                    if name in named:
+                        callers.setdefault(name, []).append(key)
+                for number in inside:
+                    callers.setdefault((path, number), []).append(key)
+        called = {}
+        for name, places in named.items():
+            for place in places if name else ():
+                called.setdefault(place, []).append(name)
+        reached = set(ends)
+        while ends:
+            key = ends.pop()
+            for name in (key, *called.get(key, ())):
+                # All callers of a name are found the first time it is met.
+                for caller in callers.pop(name, ()):
+                    if caller not in reached:
+                        reached.add(caller)
+                        ends.append(caller)
+        return reached
+
+    @staticmethod
+    def mentions(body, known):
+        """(whether it has an end of its own, the names in it, functions inside it)"""
+        names, inside, waiting = set(), set(), []
+        for does in body.does:
+            if does.kind == "set":
+                if does.name == "*" or protects(does.name or "*") is not None:
+                    return True, names, inside
+            elif does.kind == "call":
+                what = does.value[1]
+                if not what or what[0] not in ("name", "attr", "func"):
+                    return True, names, inside
+                last = dotted_value(what)
+                if last in ENDS or last in known:
+                    return True, names, inside
+                if last in LOG_NAMES and any(
+                    not a or a[0] != "lit" and not ERRORS.search(spelled(a))
+                    for a in (*does.value[2], *(v for _, v in does.value[3]))
+                ):
+                    return True, names, inside
+            waiting += [does.value, does.new]
+        seen = set()
+        while waiting:
+            item = waiting.pop()
+            if type(item) is not tuple or id(item) in seen:
+                continue
+            seen.add(id(item))
+            if len(seen) > 20_000:
+                return True, names, inside
+            if len(item) > 1 and item[0] == "func":
+                inside.add(item[1])
+            elif len(item) > 2 and item[0] == "name":
+                names.add(item[1])
+            elif len(item) > 2 and item[0] == "attr" and isinstance(item[2], str):
+                names.add(item[2])
+                if protects(item[2]) == SECRET:
+                    return True, names, inside
+            waiting += item
+        return False, names, inside
 
     def trying(self, path, work, *args):
         """Run something for one file. What it brings up costs only that file."""
@@ -793,7 +879,8 @@ class Judge:
         context.entry = path, body.number
         frame = Frame(path)
         self.decorated(path, body, frame, context)
-        self.walk(path, body, frame, context, 0)
+        if context.handler or (path, body.number) in self.ends:
+            self.walk(path, body, frame, context, 0)
 
     def decorated(self, path, body, frame, context):
         """What decorators, types and "use server" say about the parameters."""
@@ -1273,6 +1360,9 @@ class Judge:
 
     def enter(self, function, args, named, call, context, depth):
         body = function.body
+        if (function.file, body.number) not in self.ends:
+            if body.name or not context.handler:
+                return
         key = (
             function.file,
             body.number,
@@ -2299,6 +2389,22 @@ def somebody(test, holds, level=0):
 
 # What a record has that keeps the access to another service.
 OUTSIDE = re.compile(r"(?:.* )?(?:client (?:id|secret)|(?:access|refresh) token)")
+LOG_NAMES = frozenset(
+    "log info warn warning error debug dir table print pprint exception critical trace"
+    " verbose".split()
+)
+# Last names of calls at which something can end that this detector reports.
+ENDS = frozenset(
+    (*PRISMA_WRITES, *MONGO_WRITES, *weakness_uploads.WRITES)
+    + tuple(
+        "set values setattr assign extend sqlmodel_update add bulk_create get_or_create"
+        " update_or_create onConflictDoUpdate query execute run get all one oneOrNone any"
+        " none prepare fetchrow fetch sql raw json send jsonp jsonify JsonResponse"
+        " JSONResponse ORJSONResponse defer initialize static serveStatic StaticFiles"
+        " multer FileInterceptor FilesInterceptor FileFieldsInterceptor fileUpload"
+        " AnyFilesInterceptor default sign signToken encode".split()
+    )
+)
 ERRORS = re.compile(r"\b(?:e|ex|err|errors?|exception)\b")
 TESTED = "a private name"
 RIGHTS_CHECK = re.compile(
