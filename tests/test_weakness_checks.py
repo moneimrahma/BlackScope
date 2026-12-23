@@ -1861,7 +1861,8 @@ class Checks(unittest.TestCase):
         asked = [e for e in entries if e["question"] == ADMIN]
         self.assertEqual(len(asked), 1)
         self.assertEqual(
-            asked[0]["note"], "The same question stands at 2 other places."
+            asked[0]["note"],
+            'The same question stands at 2 other places: "api.py":30, "api.py":42.',
         )
 
     def test_a_dictionary_that_got_something_else_at_a_key(self):
