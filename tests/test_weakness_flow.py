@@ -317,6 +317,56 @@ class Unsure(unittest.TestCase):
             '"main.go":8, "main.go":9.',
         )
 
+    def test_a_class_from_a_file_of_tests(self):
+        """Files of tests are left out, but the names of their classes are known."""
+        text = "from conftest import Client\n@app.route('/x')\ndef x(client: Client):\n"
+        text += "    client.run(request.args['q'])\n    client.other()\n"
+        text += "    os.system('ls ' + request.args['q'])\n"
+        files = {
+            "app.py": FLASK + text,
+            "conftest.py": "class Client:\n    def run(self, text):\n        return text\n",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content in files.items():
+                Path(folder, name).write_text(content)
+            result = weakness_scan.scan(folder)
+        self.assertEqual(
+            [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+            [("conftest.py", "too-complex")],
+        )
+        places = [(e["class"], e["line"]) for e in result["entries"]]
+        self.assertIn(("command-injection", 9), places)
+
+    def test_a_go_file_that_was_not_read_in_time(self):
+        text = 'package main\n\nimport (\n\t"net/http"\n\t"os/exec"\n)\n\n'
+        text += "func show(w http.ResponseWriter, r *http.Request) {\n\tother()\n"
+        text += '\texec.Command("sh", "-c", r.URL.Query().Get("c")).Run()\n}\n\n'
+        text += 'func main() {\n\thttp.HandleFunc("/", show)\n'
+        text += '\thttp.ListenAndServe(":80", nil)\n}\n'
+        files = {
+            "go.mod": "module app\n\ngo 1.23\n",
+            "main.go": text,
+            "other.go": "package main\n\nfunc other() {}\n",
+        }
+        build = weakness_units.build
+
+        def late(path, code):
+            if path == "other.go":
+                raise RecursionError
+            return build(path, code)
+
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content in files.items():
+                Path(folder, name).write_text(content)
+            with mock.patch.object(weakness_units, "build", late):
+                result = weakness_scan.scan(folder)
+        self.assertEqual(
+            [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+            [("other.go", "too-complex")],
+        )
+        places = [(e["class"], e["line"]) for e in result["entries"]]
+        self.assertIn(("command-injection", 10), places)
+
     def test_an_unusual_name_is_only_counted(self):
         """The note is copied into the text for a coding assistant."""
         text = "from lists import address_ok\n@app.route('/x')\ndef x():\n    u = request.args['u']\n"
