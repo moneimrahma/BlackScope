@@ -335,6 +335,38 @@ class Secrets(Case):
         del files["a4.ts"]
         self.assertEqual(len(found(files)), 4)
 
+    def test_what_one_result_stands_for_is_listed(self):
+        def lines(files):
+            return [
+                (e["line"], e["certainty"], [step["line"] for step in e["steps"]])
+                for e in scan(files)["entries"]
+            ]
+
+        field = "const a = { password: '@PASSWORD@' };\n"
+        self.assertEqual(lines({"a.ts": field * 3}), [(1, "check", [2, 3])])
+        many = lines({"a.ts": field * 40})
+        self.assertEqual((len(many), len(many[0][2])), (1, 12))
+        last = scan({"a.ts": field * 40})["entries"][0]["steps"][-1]["what"]
+        self.assertIn("27 more places", last)
+        text = "db_password: 'example'\n" + "db_password: '@RANDOM@'\n" * 3
+        ((_, _, steps),) = lines({"settings.yml": text})
+        self.assertEqual(len(steps), 2)
+        text = f"api_token: {STRIPE}\n" + "api_token: '@RANDOM@'\n" * 3
+        first, second = lines({"settings.yml": text})
+        self.assertEqual((first[:2], second[0], second[2]), ((1, "found"), 2, [3, 4]))
+        # A question on the same line does not take the place of a certain result.
+        line = f'f("{STRIPE}"); const token = `t-${{Math.random()}}`; g({{ apiKey: "@SAMPLE@" }});'
+        self.assertIn("found", [entry[1] for entry in lines({"a.ts": line})])
+        # Only the two settings of one connection belong together.
+        calls = "import requests\n" + "requests.post(u, json=a, verify=False)\n" * 3
+        self.assertEqual([entry[0] for entry in lines({"a.py": calls})], [2, 3, 4])
+        files = {f"p{i}/keys.md.txt.yml": "a: @LOGIN@" for i in range(2)}
+        self.assertEqual(lines(files), [])
+        key = f"{BEGIN}\n{BODY}\n"
+        self.assertEqual(
+            lines({"certs/a.key": key, "certs/b.key": key}), [(1, "check", [1])]
+        )
+
     def test_keys_that_nobody_can_use(self):
         old, new = (
             token(sub="u1", exp=1_600_000_000),

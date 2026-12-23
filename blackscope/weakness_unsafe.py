@@ -34,7 +34,7 @@ from .crypto_flow import (
     Typed,
 )
 from .crypto_walk import LANGUAGES
-from .weakness import CHECK, FOUND, Step, Weakness
+from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_code import (
     PYTHON,
     Choice,
@@ -289,7 +289,8 @@ SIGNER_MODULES = (
 @dataclass(slots=True, frozen=True)
 class Seen:
     """rule: a key of RULES. text: the question of a check, or a note, in our words.
-    name: that of a variable in a Compose file. made: the class that the place is in."""
+    name: that of a variable in a Compose file. made: the class that the place is in.
+    more: other lines of the file that this one result stands for."""
 
     rule: str
     line: int
@@ -299,6 +300,7 @@ class Seen:
     api: str | None = None
     name: str | None = None
     made: str | None = None
+    more: tuple = ()
 
 
 @dataclass(slots=True)
@@ -326,6 +328,7 @@ class Facts:
 
 
 CHOSEN = Other()
+PAIR = ("check_hostname", "verify_mode")  # Together they are one result.
 CLASS_NAME = re.compile(r"(?:[\w./-]*[./])?([A-Z]\w*)")
 MAX_OFFERED = 2000
 
@@ -600,8 +603,9 @@ class Look:
         if (self.guarded or self.debugs) and certainty == FOUND:
             certainty, text = CHECK, CROSS
         if rule in ("certificate-check-off", "host-key-check-off"):
-            if (rule, line - 1) in self.found:
-                return  # check_hostname and verify_mode belong together.
+            together = isinstance(node, Attr) and node.name in PAIR
+            if together and (rule, line - 1) in self.found:
+                return
             if self.opted:
                 return
             named = [n for n in (getattr(self.inside, "name", ""), *self.around) if n]
@@ -734,6 +738,7 @@ class Look:
                 for line in known[1:]:
                     del self.found["secret-value", line]
                 key = "secret-value", known[0]
+                self.found[key] = replace(self.found[key], more=tuple(known[1:]))
                 if secrets.meaning(name) != "login":
                     self.found[key] = replace(
                         self.found[key], certainty=CHECK, text=SAMPLE
@@ -2543,6 +2548,7 @@ def texts(text, path=""):
             # One question for each file is enough, and none about a sample.
             if (
                 kind in asked
+                and not sure
                 or unsure
                 or offset > tests
                 or LOCAL_KEY.search(path)
@@ -2562,9 +2568,7 @@ def texts(text, path=""):
         yield seen(offset, sure, "" if sure else question, f"secret.{kind}")
     if unsure or PIPELINE.fullmatch(path):
         return
-    pairs, held = [*secrets.pairs(path, text)], {}
-    for offset, _, name in pairs:
-        held.setdefault(name, []).append(offset)
+    pairs, held = [], {}
     for offset in secrets.signed_in_go(text) if path.endswith(".go") else ():
         line = bisect_right(starts, offset)
         known.add(line)
@@ -2572,15 +2576,25 @@ def texts(text, path=""):
     # A search key of Algolia is public, and its name does not say so.
     unsure = "algolia" in text.lower()
     compose = COMPOSE_FILE.fullmatch(path)
+    for offset, sure, name in secrets.pairs(path, text):
+        if bisect_right(starts, offset) not in known:
+            pairs.append((offset, sure, name))
+            held.setdefault(name, []).append(offset)
+    # One result stands for a list. It is the first that is sure, if there is one.
+    certain = {name: offset for offset, sure, name in reversed(pairs) if sure}
     for offset, sure, name in pairs:
-        if len(held[name]) > 2 and offset != held[name][0]:
-            continue  # The same field three times is a list. One question is enough.
+        if len(held[name]) > 2 and offset != certain.get(name, held[name][0]):
+            continue  # The same field three times is a list. One result is enough.
         if compose and secrets.meaning(name) == "login":
             continue
-        if bisect_right(starts, offset) not in known:
-            sure = sure and not unsure
-            found = seen(offset, sure, "" if sure else SAMPLE)
-            yield replace(found, name=name) if compose else found
+        if bisect_right(starts, offset) in known:
+            continue
+        sure = sure and not unsure
+        found = seen(offset, sure, "" if sure else SAMPLE)
+        if len(held[name]) > 2:
+            more = {bisect_right(starts, other) for other in held[name]}
+            found = replace(found, more=tuple(sorted(more - {found.line})))
+        yield replace(found, name=name) if compose else found
 
 
 # A key that says by its path that it is for a computer of a developer.
@@ -2663,7 +2677,10 @@ def connect(project):
     results, steps = {}, {}
     for path, found in facts.items():
         for seen in found.seen:
-            results[path, seen.line, RULES[seen.rule][0]] = seen
+            key = path, seen.line, RULES[seen.rule][0]
+            old = results.get(key)
+            if old is None or old.certainty == CHECK or seen.certainty == FOUND:
+                results[key] = seen
     for path, found in facts.items():
         for name, line, _ in found.wanted:
             target = project.resolve(path, name)
@@ -2685,7 +2702,8 @@ def connect(project):
         if found.ignored and rules < MAX_RULES:
             ignored[path] = found.ignored
             rules += found.ignored.count("\n") + 1
-    told, kinds = Counter(), {s.api for s in results.values() if s.certainty == FOUND}
+    told, rows = {}, []
+    kinds = {s.api for s in results.values() if s.certainty == FOUND}
     kinds = {api for api in kinds if api and api.startswith("secret.")}
     cookies = {_part(path) for path, found in facts.items() if found.cookies}
     started = {
@@ -2720,6 +2738,7 @@ def connect(project):
             # Few have a key of so many services. These may test a search for keys.
             seen = replace(seen, certainty=CHECK, text=MANY_KEYS)
         # The same question about a whole folder or project is asked once.
+        more = [(path, line) for line in seen.more]
         group = {
             "secret.private-key": posixpath.dirname(path),
             "secret.browser-client": "",
@@ -2734,15 +2753,19 @@ def connect(project):
         if seen.name:
             group = seen.name  # The same variable in several Compose files.
         if group is not None and seen.certainty == CHECK and seen.text != MANY_KEYS:
-            told[api, group] += 1
-            if told[api, group] > (3 if api in ASKED_AGAIN else 1):
+            before = told.setdefault((api, group), [])
+            if len(before) >= (3 if api in ASKED_AGAIN else 1):
+                before[-1] += [(path, line) for line in (seen.line, *seen.more)]
                 continue
+            before.append(more)
         if path not in left and SETTINGS_FILE.fullmatch(path) and len(left) < 500:
             left[path] = _kept_out(path, ignored)
         if left.get(path):
             # The rule can be younger than the file, or the folder a copy without Git.
             seen = replace(seen, certainty=CHECK, text=LEFT_OUT)
-        yield _weakness(path, seen, steps.get(key, ()))
+        rows.append((path, seen, steps.get(key, ()), more))
+    for row in rows:
+        yield _weakness(*row)
     yield from _plain(facts)
 
 
@@ -2824,11 +2847,16 @@ def _kept_out(path, ignored):
         folder = posixpath.dirname(folder)
 
 
-def _weakness(path, seen, uses):
+def _weakness(path, seen, uses, more):
     rule, cwe, api, what = RULES[seen.rule]
     api = seen.api or api
     steps = [Step(path, seen.line, "The text is written here")] if uses else []
     steps += [Step(p, line, "It is used as a key here") for p, line in uses[:8]]
+    room = MAX_STEPS - len(steps)
+    steps += [Step(p, line, "The same is here") for p, line in more[:room]]
+    if len(more) > room:
+        left = f"The same is here, and in {len(more) - room} more places"
+        steps[-1] = replace(steps[-1], what=left)
     check = seen.certainty == CHECK
     return Weakness(
         rule,

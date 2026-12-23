@@ -5,7 +5,7 @@ stand in the modules named after what they read.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from . import weakness_containers as containers
@@ -444,10 +444,13 @@ def _browsers(project, facts):
 
 def _weakness(path, spot, subject=None, library=None, framework=None):
     kind = KINDS[spot.kind]
-    steps = tuple(
+    steps = [
         Step(place or path, line, PLACES[what])
         for place, line, _, what in spot.steps[:MAX_STEPS]
-    )
+    ]
+    if left := len(spot.steps) - len(steps):
+        more = f"{steps[-1].what} It is also in {left} more places."
+        steps[-1] = replace(steps[-1], what=more)
     return Weakness(
         rule=kind.rule,
         path=path,
@@ -457,7 +460,7 @@ def _weakness(path, spot, subject=None, library=None, framework=None):
         what=kind.what,
         note=REASONS[spot.reason],
         facts=FACTS.get(spot.reason, ()),
-        steps=steps,
+        steps=tuple(steps),
         question=kind.question if spot.certainty == CHECK else None,
         api=f"{library or kind.library}.{spot.kind}",
         framework=framework,
