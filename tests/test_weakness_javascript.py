@@ -480,18 +480,24 @@ class Express(Flow):
             "  (r.includes(req.user.role) ? next() : res.sendStatus(403))\n"
         )
         own = "if (req.user.role !== 'admin') return res.sendStatus(403); "
+        either = (
+            "const note = await db.note.findUnique({ where: { id: req.params.id } }); "
+            "if (note.userId !== req.user.id && req.user.role !== 'admin') "
+            "return res.sendStatus(403); "
+        )
         for before, body, expected in (
             ("auth, isAdmin", "", "check"),
             ("auth, roles('admin')", "", "check"),
             ("auth, roles('admin', 'user')", "", "found"),
             ("auth", "", "found"),
             ("auth", own, "check"),
+            ("auth", either, "found"),
             ("auth", "if (req.user.isAdmin) console.log('hello'); ", "found"),
         ):
             text = (
                 f"{EXPRESS}const {{ auth, isAdmin, roles }} = require('./auth')\n"
                 "const { exec } = require('child_process')\n"
-                f"app.get('/a', {before}, (req, res) => {{\n"
+                f"app.get('/a/:id', {before}, async (req, res) => {{\n"
                 f"  {body}exec('ls ' + req.query.a)\n  res.end()\n}})\n"
             )
             with self.subTest(before=before, body=body):
