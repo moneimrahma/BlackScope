@@ -834,6 +834,8 @@ class Settings(Case):
             ({"web.py": app + off, "live.py": on}, "check"),
             ({"web.py": app + off, "tests/live.py": on}, "found"),
             ({"web.py": app + off, "live.py": "SESSION_COOKIE_NAME = 'a'"}, "found"),
+            ({"a/web.py": app + off, "conf/live.py": on}, "check"),
+            ({"a/web.py": app + off, "b/web.py": app + on}, "found"),
             ({"shop/settings.py": django}, "found"),
             ({"shop/settings.py": django, "shop/live.py": on}, "check"),
             ({"shop/settings.py": django + "from .local import *"}, "check"),
@@ -851,6 +853,23 @@ class Settings(Case):
         self.assertEqual([e[3] for e in found(files)], ["found"])
         files["live.py"] = "CORS_ORIGINS = ['https://shop.invalid']"
         self.assertEqual([e[3] for e in found(files)], ["check"])
+
+    def test_an_option_that_a_later_line_switches_on(self):
+        for text, option, api in (
+            (
+                "const o = { httpOnly: true };%s\nres.cookie('session_token', t, o);",
+                "secure",
+                "cookie.secure",
+            ),
+            (
+                "const o = { rejectUnauthorized: false };%s\nnew Pool({ ssl: o });",
+                "rejectUnauthorized",
+                "tls.certificate-check",
+            ),
+        ):
+            self.one(text % "", api)
+            self.one(text % f"\nif (live) o.{option} = true;", api, "check")
+            self.one(text % "\nif (live) o.path = '/a';", api)
 
     def test_a_certificate_check_that_is_switched_on_again(self):
         off = "import requests\ns = requests.Session()\ns.verify = False\n"

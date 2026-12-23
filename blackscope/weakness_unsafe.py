@@ -85,7 +85,13 @@ ELSEWHERE = "Does the live server run with this value, or does something else se
 MAIL_HOST = (
     "Does the mail server run on the same computer, or is the way to it encrypted?"
 )
-CHANGED = "Is this set to something else before the connection starts?"
+CHANGED = (
+    "The file also sets this in another line. Which one counts on the live server?"
+)
+SWITCHED_ON = {
+    "session-cookie": {"secure", "httpOnly"},
+    "certificate-check-off": {"rejectUnauthorized", "strictSSL"},
+}
 IN_BROWSER = (
     "Does code for the browser read this variable? The build puts it only there."
 )
@@ -636,6 +642,9 @@ class Look:
             values = self.fields.get(self.dotted(node), ())
             if len({str(self.fixed(v) or self.dotted(v)) for v in values}) > 1:
                 certainty, text = CHECK, CHANGED
+        if certainty == FOUND and not self.python and rule in SWITCHED_ON:
+            if SWITCHED_ON[rule] & self.once("switched on", self.switched_on):
+                certainty, text = CHECK, CHANGED
         if rule in ("certificate-check-off", "host-key-check-off"):
             together = isinstance(node, Attr) and node.name in PAIR
             if together and (rule, line - 1) in self.found:
@@ -674,6 +683,16 @@ class Look:
         if old is None or old.certainty == CHECK and certainty == FOUND:
             made = self.made if RULES[rule][0] == "unsafe-transport" else None
             self.found[key] = Seen(rule, line, column, certainty, text, api, made=made)
+
+    def switched_on(self):
+        """Options that a line of their own sets, as in options.secure = true."""
+        return {
+            n.target.name
+            for n in self.all
+            if isinstance(n, Assign)
+            and isinstance(n.target, Attr)
+            and self.fixed(n.value) is not False
+        }
 
     def nearby(self):
         """Whether the function itself chooses this computer as the address."""
@@ -2770,7 +2789,18 @@ def overridden(path, text, seen):
 
 
 def given(text):
-    return {match[1].lower() for match in OPTION.finditer(text)}
+    """The settings that a file gives a value, and "whole" if it is a program itself."""
+    whole = {"whole"} if re.search(r"\bFlask\(|INSTALLED_APPS", text) else set()
+    return whole | {match[1].lower() for match in OPTION.finditer(text)}
+
+
+def _together(one, other, given):
+    """Whether two files can be about one program. A project may hold several."""
+    a, b = posixpath.dirname(one), posixpath.dirname(other)
+    near = a == b or not a or not b or f"{a}/".startswith(f"{b}/")
+    return one != other and (
+        near or f"{b}/".startswith(f"{a}/") or "whole" not in given
+    )
 
 
 def read(file):
@@ -2886,7 +2916,10 @@ def connect(project):
         path = key[0]
         if seen.certainty == FOUND and (
             seen.option
-            and any(seen.option in f.given for p, f in facts.items() if p != path)
+            and any(
+                seen.option in f.given and _together(p, path, f.given)
+                for p, f in facts.items()
+            )
             or DEVELOPMENT_FILE.fullmatch(path)
             and RULES[seen.rule][0] in ("unsafe-cookie-or-cors", "unsafe-transport")
         ):
