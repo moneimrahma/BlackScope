@@ -854,6 +854,22 @@ class Settings(Case):
         files["live.py"] = "CORS_ORIGINS = ['https://shop.invalid']"
         self.assertEqual([e[3] for e in found(files)], ["check"])
 
+    def test_debug_mode_that_another_place_switches_off(self):
+        on = "INSTALLED_APPS = []\nDEBUG = True\n"
+        off = "DEBUG = False\n"
+        flask = "from flask import Flask\napp = Flask(__name__)\napp.debug = True\n"
+        for files, certainty in (
+            ({"shop/settings.py": on}, "found"),
+            ({"shop/settings.py": on + "if live:\n    " + off}, "check"),
+            ({"shop/settings.py": on + "from .live import *"}, "check"),
+            ({"shop/settings.py": on, "shop/live.py": off}, "check"),
+            ({"shop/settings.py": on, "tests/live.py": off}, "found"),
+            ({"web.py": flask}, "found"),
+            ({"web.py": flask + "if live:\n    app.debug = False\n"}, "check"),
+        ):
+            result = [e[3] for e in found(files)]
+            self.assertEqual(result, [certainty], files)
+
     def test_an_option_that_a_later_line_switches_on(self):
         for text, option, api in (
             (
