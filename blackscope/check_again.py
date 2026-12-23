@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import crypto_store, dependency_check, workflow
 from .check_marks import Lines, alike, around, counted, numbers
+from .crypto_analysis import UNSUPPORTED
 from .crypto_catalog import OUTDATED, UNKNOWN, VULNERABLE
 from .crypto_report import REASON_TEXT, where
 from .crypto_scan import is_test
@@ -37,6 +38,7 @@ FOUND_BY = {
     "open-database-rules": {"settings"},
 }
 SCRIPTS = {"javascript", "typescript"}
+IN_CODE = "secret-in-code"
 # Folders with copies of foreign code, to which own code could have been moved.
 COPIES = re.compile(r"(?:.*/)?(?:_?vendor(?:ed)?|third[_-]?party|Godeps|Pods)")
 NAMED = re.compile(r'"([^"\n]{1,300})":([0-9]{1,7})')
@@ -44,8 +46,10 @@ WORDS = re.compile(
     r"check(?!_marks).*|cli|console|errors|status|findings_.*|guidance|"
     r"weakness_(?:advice|brief|fix.*|recommend)|crypto_(?:brief|cli|recommend|report|store)"
 )
+NEVER_READ = {"dependency-folder", "cache-folder", "version-control"}
 ALIKE = 0.5
 MOST_PAIRS = 20_000
+MOST_NAMED = 6
 MOST_ALIKE = 20  # Files with the same name that are tried for one that is gone.
 
 VERSION = "BlackScope or its Python was another version, which can see more or less"
@@ -100,11 +104,12 @@ def state(result):
     }
 
 
-def last(path=None, address=None):
+def last(path=None, address=None, *, inside=False):
     """The latest check that may still be used, as (record ID, subject), or None.
 
     path: only of this directory. Without one, a check of the directory that a person is
-    in comes before a newer one of another project.
+    in, or of the nearest one above it, comes before a newer one of another project.
+    inside: never one of another project.
     """
     found = []
     for folder in crypto_store.folders():
@@ -121,16 +126,19 @@ def last(path=None, address=None):
         found = [one for one in found if one[3] == (address or path)]
     else:
         here = _here()
-        found.sort(key=lambda one: one[3] not in here)
+        if inside:
+            found = [one for one in found if one[3] in here]
+        found.sort(key=lambda one: here.get(one[3], len(here)))
     return found[0][2:] if found else None
 
 
 def _here():
+    """{directory: how far above} for the one a person is in and those above it."""
     try:
         place = Path.cwd()
     except OSError:
-        return set()
-    return {str(folder) for folder in (place, *place.parents)}
+        return {}
+    return {str(p): away for away, p in enumerate((place, *place.parents))}
 
 
 def _every(report):
@@ -231,10 +239,15 @@ def _folder(path):
     return path.rpartition("/")[0]
 
 
-def _related(path, item):
-    """Whether a file can matter for a result in another one. Folders always can."""
+def _related(path, reason, item, read):
+    """Whether a file can matter for a result in another one. Folders always can.
+
+    read: whether its text was read. A file with the same reason can be left unopened."""
+    if item.get("class") == IN_CODE:
+        # Keys are found in the text of any language, but not always in broken code.
+        return not read or reason != UNSUPPORTED
     one, two = language(path), language(item["path"])
-    if two and path.lower().endswith(".sh"):
+    if two and reason == UNSUPPORTED and path.lower().endswith(".sh"):
         return False  # The scan follows no way through a shell script.
     return not one or one == two or {one, two} <= SCRIPTS
 
@@ -279,7 +292,7 @@ def doubt(item, paths, there, other, *, older=True):
         return _package_doubt(paths[0], there, other, older)
     if not rule and paths[0] in there.alone:
         return {"path": paths[0], "text": ALONE}
-    return None if rule == "secret-in-code" else _elsewhere(item, there, other)
+    return _elsewhere(item, there, other)
 
 
 def _elsewhere(item, there, other):
@@ -287,7 +300,8 @@ def _elsewhere(item, there, other):
     input, a check in front of a route or moved code can be in it."""
     known = other.code_unread()
     for path, reason in sorted(there.code_unread().items()):
-        if path not in known and _related(path, item):
+        read = path in there.files
+        if path not in known and _related(path, reason, item, read):
             return _why(path, reason)
     return None
 
@@ -643,17 +657,29 @@ def _unseen(item, files, now, other):
     return _elsewhere(item, now, other)
 
 
-def _remarks(files, before, now):
-    """What changed for the whole project and can make results disappear."""
+def _hidden(before, now):
+    """Where lost code could be without any other sign: files that were not read last time
+    either, and folders that are never read. Neither is a reason to doubt a result,
+    because then no result could ever be gone."""
+    files = sorted(now.code_unread().keys() & before.code_unread().keys())
+    return files + sorted(p for p, why in now.unread.items() if why in NEVER_READ)
+
+
+def _remarks(files, before, now, moved):
+    """What changed for the whole project and can make results disappear.
+
+    moved: whether code of a result that is gone could have been moved."""
+    if moved and (places := _hidden(before, now)):
+        more = len(places) - MOST_NAMED
+        text = ", ".join(places[:MOST_NAMED]) + (
+            f" and {more} more" if more > 0 else ""
+        )
+        yield f"Code of results that are gone is not at its place any more. If it was moved into one of these, this scan cannot see it: {text}."
     lost = [path for path in before.files if files._lost(path)]
     lost = [path for path in lost if path not in files.renamed]
     if lost:
         have = "is" if len(lost) == 1 else "are"
         yield f"{many(len(lost), 'file')} that the last check read {have} no longer there."
-        # Installing packages makes such a folder, so it is no reason to doubt a result.
-        for path, reason in sorted(now.unread.items()):
-            if reason == "dependency-folder" and path not in before.unread | now.copied:
-                yield f"{path} was not there last time and is not read. If your own code was moved into it, this scan cannot see it."
     more = sum(max(0, n - before.copied.get(p, 0)) for p, n in now.copied.items())
     if more:
         have = "is" if more == 1 else "are"
@@ -725,7 +751,8 @@ def compare(before, now, earlier):
     for part in (NEW, STILL):
         groups[part].sort(key=lambda entry: order[entry["id"]])
     result = earlier | {"counts": {part: len(groups[part]) for part in GROUPS}}
-    result |= groups | {"remarks": [*_remarks(files, before, now)]}
+    moved = any(kind(match.olds[n])[0] != PACKAGE and match.lost(n) for n in gone)
+    result |= groups | {"remarks": [*_remarks(files, before, now, moved)]}
     return result, {"kept": kept, "seen": origins}
 
 

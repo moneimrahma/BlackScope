@@ -6,9 +6,10 @@ BlackScope reads the code of your web application on your own computer, tells yo
 lets your coding assistant fix it. Then it looks again:
 
 ```console
-blackscope check DIRECTORY --confirm-permission   # what to fix, and what only you can answer
-blackscope paste                                  # one text for Claude Code, Cursor or another assistant
-blackscope again --confirm-permission             # what is new, still there or gone
+cd YOUR_PROJECT
+blackscope check . --confirm-permission   # what to fix, and what only you can answer
+blackscope paste                          # one text for Claude Code, Cursor or another assistant
+blackscope again --confirm-permission     # what is new, still there or gone
 ```
 
 It runs in the terminal, works offline and never runs or changes your code. **It does not find every vulnerability**, and
@@ -39,7 +40,8 @@ blackscope check examples/code_check --confirm-permission
 
 ## Check your own code
 
-Give `check` a folder, or a [GitHub repository](docs/check.md#check-a-github-repository), that you own or may review.
+Go to the folder of a project that you own or may review, and run the three commands from the top. `check` also takes a
+[GitHub repository](docs/check.md#check-a-github-repository).
 Save the state of your code before your assistant changes it, for example with a Git commit. Then
 [paste the text, let it work and look again](docs/check.md#fix-it-with-your-coding-assistant).
 
