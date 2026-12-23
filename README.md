@@ -73,7 +73,18 @@ Start with the small fictional shop that comes with BlackScope:
 
 ```sh
 blackscope check examples/code_check --confirm-permission
+blackscope paste
 ```
+
+`paste` prints one text. Paste it into Claude Code, Cursor or another coding assistant that has your
+project open, and it is told to fix everything. When it is done, look again:
+
+```console
+blackscope again --confirm-permission
+```
+
+This says [what is new, still there or gone](docs/check.md#fix-it-with-your-coding-assistant). Gone
+means that the scan no longer sees it, not that it is repaired.
 
 For your own code, name a directory, or the address of a GitHub repository that you own
 or may review:
@@ -89,9 +100,8 @@ blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-do
 - **It shows** in [separate parts](docs/check.md#read-the-result) what to fix, what is probably a
   weakness and needs a check, what only a person can answer, and what was not read. Each part
   starts with the most serious, and each result has its place, the reason and the fix.
-- **It writes** a private report and fix briefs. A [fix brief](docs/crypto-scan.md#use-a-fix-brief)
-  is plain text for your developer or coding assistant: which places, what to use instead,
-  what else must change and how to test it.
+- **It writes** a private report and [the text to paste](docs/check.md#fix-it-with-your-coding-assistant):
+  which places, what to use instead, what else must change and how to test it.
 - **Packages** are compared with public advisories once you have
   [downloaded those](docs/dependencies.md). Without them, the report says that it did not compare.
 - **From GitHub** it downloads [one state of the files](docs/github.md) into a private

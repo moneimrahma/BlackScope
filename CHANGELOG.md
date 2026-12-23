@@ -5,6 +5,20 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 
 ## Unreleased · 0.6.0.dev0
 
+**Added**
+
+- [`blackscope paste`](docs/check.md#fix-it-with-your-coding-assistant) prints one text that tells
+  your coding assistant to fix everything the last check found, and nothing else.
+- `blackscope again` checks the same project once more and compares: what is new, still there, gone,
+  or could not be compared. Gone means only that the scan no longer sees it.
+
+**Changed**
+
+- `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
+  weakening tests and made-up repairs. Before, it asked to stop after each step.
+- A check keeps one more private file, `check-state.json`. Version 0.5 refuses such records and
+  leaves them as they are.
+
 **Fixed**
 
 - `check` asks about debug mode in Django and Flask if another line or file sets it too. It
