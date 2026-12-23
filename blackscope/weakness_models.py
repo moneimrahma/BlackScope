@@ -102,7 +102,6 @@ PEOPLE = re.compile(
     r"|persons?|memberships?|sellers?|vendors?|students?|teachers?|doctors?|patients?"
     r"|drivers?|agents?|clients?|staffs?|auth)"
 )
-DEVICES = frozenset(("number", "int", "integer", "float", "bool", "boolean", "date"))
 
 
 def words(name):
@@ -363,7 +362,6 @@ JS_MARK = re.compile(
     rb"|model)\b|Row\s*:"
 )
 TABLES = re.compile(r"(?:pg|mysql|sqlite|create|singlestore)Table(?:Creator)?|table")
-HIDES = frozenset(("select", "hidden"))
 
 
 def _name(what):

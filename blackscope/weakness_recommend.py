@@ -123,6 +123,7 @@ SAME = {
 # say whether the app uses this library or has this need.
 USUAL = {
     "verify-webhook": ("stripe", ("javascript", "python", "java", "go")),
+    "check-certificates": ("database", ("javascript",)),
     "protect-session-cookie": ("express-session", ("express",)),
     "tie-record-to-user": ("prisma", ("javascript",)),
     "limit-addresses-the-server-calls": ("any-address", ("javascript", "python")),
@@ -139,6 +140,7 @@ NAMES = {
     "browser.sandbox": "Browser in a container",
     "bun": "Bun",
     "clerk": "Clerk",
+    "database": "For a connection to a database",
     "compose": "Docker Compose",
     "django": "Django",
     "docker": "Docker",
@@ -289,7 +291,11 @@ FOLLOWED = frozenset(
     "unsafe-deserialization".split()
 )
 OTHERS_ASK = "others-ask"
-MISSING_CHECKS = ("missing-sign-in-check", "missing-owner-check", "missing-role-check")
+NOT_SEEN = {
+    "missing-sign-in-check": "No other route was seen that asks for a sign-in before it touches the same records.",
+    "missing-owner-check": "No other route was seen that checks whose record it is before it touches the same records.",
+    "missing-role-check": "No other route was seen that checks the role before it touches the same records.",
+}
 LOWER = {HIGH: MEDIUM, MEDIUM: LOW, LOW: LOW}
 
 
@@ -390,16 +396,14 @@ def group(entry):
 def severity(entry):
     """Return (high, medium or low, the reason in one sentence)."""
     level, reason = _severity(entry)
-    asks = entry["certainty"] == CHECK and entry["class"] in MISSING_CHECKS
+    asks = entry["certainty"] == CHECK and entry["class"] in NOT_SEEN
     # A check that is written and never runs is a mistake, whoever else asks.
     ignored = (entry["api"] or "").endswith("check-without-effect")
     if not asks or ignored or "development-only" in entry["facts"]:
         return level, reason
     if OTHERS_ASK in entry["facts"]:
         return level, "Other routes ask before they touch the same records."
-    return LOWER[
-        level
-    ], "No other route was seen that asks before it touches the same records."
+    return LOWER[level], NOT_SEEN[entry["class"]]
 
 
 def _severity(entry):

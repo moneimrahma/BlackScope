@@ -1,7 +1,147 @@
-# Architecture
+# Architecture and threat model
 
-BlackScope is one Python package with no runtime dependencies and no service.
-Each command starts, reads or writes files under `~/.blackscope`, and exits.
+BlackScope is one Python package with no runtime dependencies and no service. Each command starts, reads or
+writes files under `~/.blackscope`, and exits.
+
+| Look for | Section |
+| --- | --- |
+| What is protected, and what is not | [Threat model](#threat-model) |
+| Text and models that try to give orders | [Hostile text](#hostile-text), [optional advice](#optional-advice) |
+| The one part that runs in a sandbox | [The rehearsal](#the-rehearsal) |
+| The code | [What a command does](#what-a-command-does), [modules](#where-things-live), [files of a record](#what-a-record-holds) |
+| Proof | [Rules and their tests](#which-rule-protects-it-and-which-test-proves-it) |
+
+## Threat model
+
+**Protected:** permission and its scope, private inputs, evidence, reports,
+imported findings, and each person's consent.
+
+**Trusted:** you, the origin of the permission, the operating system, Python,
+OpenSSL, the clock, the installed package, your home folder and your terminal.
+For HTTPS also the system resolver, routing and certificate list. The installer
+also trusts the checkout it runs from.
+
+Use a separate account without root access, on a local Linux filesystem that is
+not shared, synced or under version control.
+
+| Threat | What BlackScope does | What remains |
+| --- | --- | --- |
+| Use without permission, or after it ended | Checks the exact scope, kind and time window at each command, before each save and before output | It cannot check who gave permission. A check and the next write are two steps, so a withdrawal in between can come too late |
+| A repeated or redirected request | Spends the attempt first. One request, no retry, no redirect | Another account, home folder or a restored backup does not know the attempt was used |
+| A hostile [GitHub repository](check.md#check-a-github-repository) | git downloads objects and never checks them out. BlackScope writes ordinary files itself, without links, and limits size, count and time. Hooks, filters, redirects and other protocols are off | Flaws in git itself. The login git has is used for the address you confirm |
+| Misleading DNS answers | Refuses the whole answer if any address is not public, then connects to one checked IPv4 address | A public address does not prove ownership. Interception or a hostile public server is still possible. Use your own egress controls |
+| A hostile response or snapshot | Size and time limits, fixed patterns, typed yes or no facts. Text, cookie values and links are dropped | A server can send misleading headers |
+| A hostile findings file | Size, depth and count limits, all or nothing. References are never opened. Listed secret formats are removed, some doubtful text is flagged, and exports escape text | [Some private data is neither removed nor flagged](findings.md#neither-removed-nor-flagged). A slow file can keep an import busy for over a minute. `revoke` works while it is read |
+| A source or person who overstates a fix | Source claims never change state. Closing needs another name and new evidence | Names are typed, not authenticated. One person can use two names |
+| A misleading local model | Accepts only fixed choices, prints no model text and changes no record. Only `explain` uses one, and it sends one rule name | The answer can be wrong. BlackScope cannot see what the service keeps or forwards. The socket owner check does not identify the program |
+| Edited, missing or swapped files | Hashes and links between files are checked before use | Someone who can write to the account can rewrite a whole record. Hashes are not signatures |
+| Other local users | Owner and mode checks, no links, refuses a shared home and Git folders | No encryption. An administrator or a program in your account can read everything |
+| An interrupted command | [Confirmed recovery](cli.md#after-an-interruption) for stopped processes | Power loss and disk faults are not covered |
+| Private data in Git or a package | `scripts/audit.py` refuses recognized records and secrets. Builds accept only listed files | Excerpts and changed copies can pass. CI runs after upload |
+| A changed dependency or build | Pinned hashes and identical builds from one commit | Nothing is signed. A match does not show that the source is safe |
+
+Only the [rehearsal application](#the-rehearsal) runs in a sandbox. The
+command line itself does not. Run one command at a time: records are locked during
+a save, not for a whole workflow.
+
+When something is unknown, BlackScope refuses it. It does not accept part of an
+input. See [Limitations](limitations.md) for what this means in practice.
+
+## Hostile text
+
+Everything from outside is data: scanned code, imported findings, web answers, file names and answers of a
+model. None of it is run, followed as an instruction or used to choose a command. There is no plug-in, shell
+or free-text interpretation.
+
+- A snapshot may hold only known yes or no settings and [listed declarations](reviews.md#offline-with-your-own-answers).
+  Any other field, prose or proposed rule makes BlackScope refuse the file.
+- The HTTPS request recognizes fixed patterns and drops the rest.
+- Names from scanned code are marked as data in a fix brief, and unusual ones are left out. An instruction hidden
+  in a name can still reach [the assistant you paste it into](crypto-scan.md#use-a-fix-brief).
+- `blackscope review ID --mock` runs the check of proposed explanations with a built-in stand-in.
+
+The tests send malformed and hostile alternatives. That does not prove that no text can mislead a model.
+
+## Optional advice
+
+No model is included, and none is asked by default. `explain` can get a choice between fixed sentences from
+outside. The answer is never shown as text, never changes a record or a report and is not evidence.
+
+**By file.** `blackscope explain ID --provider exchange --rule hsts` prints
+`{"rule":"hsts","observed":false,"choices":["impact","limits","remedy"]}`. That names a gap, so keep it private.
+An answer such as `{"rule":"hsts","choice":"remedy","tokens":"24"}` in a private file outside Git goes in with
+`--response FILE`. BlackScope connects to nothing. A wrong or missing answer gives the fixed limitations instead.
+
+**By a local service.** Leave this off unless you have reviewed the service, its model and what it logs, may tell
+it about the gap, and can keep it away from files, tools, networks and paid services. BlackScope does **not**
+install, start, authenticate or confine it.
+
+```sh
+blackscope explain "$id" --provider local --rule hsts --confirm-local
+```
+
+- `--confirm-local` states that you have separate permission to send this. A `private` permission does not
+  include it, and BlackScope cannot check it. Token counts in an answer are unverified and are no bill.
+- The service listens at `~/.blackscope-inference/chat.sock` with the model name `local`. Folder and socket
+  belong to you, with modes 0700 and 0600, and are not links. The owner of the other end must be you, which does
+  not show what program it is.
+- Only an existing gap that is a hardening recommendation can be sent, as
+  `{"rule":"hsts","observed":false,"choices":["impact","condition","limits"]}`. No ID, address or report text.
+- Permission is checked again before sending and before output. `sent` says whether the request left. Nothing
+  can call it back.
+
+The protocol is a strict part of the OpenAI format: one HTTP/1.1 POST to `/v1/chat/completions` with host
+`localhost`, at most 1024 bytes, temperature zero, 64 output tokens asked for, 10 seconds, no sign-in, redirect,
+second try, streaming or tool calls. The answer needs `200 OK`, JSON and a length, with at most 4096 bytes of
+headers and 8192 of body. Only `Date`, `Server` and `Connection: close` may appear besides:
+
+```json
+{
+  "id": "chatcmpl-fixture", "object": "chat.completion", "created": 1,
+  "model": "local",
+  "choices": [{"index": 0, "finish_reason": "stop",
+    "message": {"role": "assistant", "content": "{\"rule\":\"hsts\",\"choice\":\"condition\"}"}}],
+  "usage": {"prompt_tokens": 90, "completion_tokens": 12, "total_tokens": 102}
+}
+```
+
+Other fields, double keys, sums that do not fit, more than 1024 prompt or 64 completion tokens, a missing socket
+or a timeout give the fixed limitations. This cannot limit what the service really computes. The tests use a
+scripted stand-in, not a model, and common model servers need an adapter.
+
+[`findings suggest`](findings.md#decide-what-to-look-at-next) uses fixed rules only. A development version could
+ask a local model. That was removed because it was not shown to help: in one test on 2026-12-22,
+Qwen2.5-1.5B-Instruct put 63 of 126 comparisons of fictional findings in the labeled order, the same as chance,
+against 84 for the fixed rules. It called all 30 suspected pairs a duplicate, and 15 were. It missed 7 of 12
+unsupported claims and flagged 2 supported ones. The author of the rules had set the labels. This says nothing
+about larger models.
+
+## The rehearsal
+
+`blackscope rehearse` reviews a small fictional application, Paper Workshop, before and after its settings are
+corrected. It makes a one-day permission, starts the application, sends it one real TLS request, writes the report
+and does the same again. Five settings change from missing to present. **These are not five vulnerabilities**, and
+no gap in the second report does not prove security. Four more could only be read the second time and are not
+counted as fixes. Never copy its policy into a real application without checking what that needs.
+`--approve-synthetic-outline` also simulates the four statements and saves a teaching draft. Nothing is sent.
+
+It is a separate transport, **not a mode of `collect`**: a connected socket pair without a port, name look-up or
+public certificate. Its permission does not work with `collect`, or the other way round. Looking up names, choosing
+the address and public trust are not exercised by it. A separate test runs the real collector against the same
+application with made-up DNS answers.
+
+The application runs in its own Python process with an empty environment. Before the first byte, it closes its
+certificate files, sets limits (128 MiB, 3 seconds of processor time, an alarm after 8 seconds, 16 open files, no
+file growth) and installs a Linux seccomp filter that allows little more than reading and writing open files, memory,
+clocks and exit. New sockets, opened files and new programs are denied, and it tests two of these itself. If something is
+missing or fails, the rehearsal stops. Never switch the filter off. The command line itself, the interpreter and
+`/usr/bin/openssl`, which makes the certificate, are **not** confined.
+
+A failed run can leave private records. `blackscope status` marks them as rehearsals. [Recover](cli.md#after-an-interruption)
+them if needed, then [delete](reviews.md#private-retention) each one when it is due.
+
+`python -m unittest -v tests.test_workshop tests.test_rehearsal` also signs three fictional members in and checks
+who may read which order. That tests this application only. It does not show that BlackScope can find such faults.
 
 ## What a command does
 
@@ -52,7 +192,7 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | Start another program with limits, and end its process group | `programs` |
 | What Linux and macOS do in different ways | `system` |
 | Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
-| Toy states for the [benchmark](benchmark.md). No command uses it | `laboratory` |
+| Toy states for the [benchmark](../evaluation/README.md#regression-benchmark). No command uses it | `laboratory` |
 
 Only `collection` contacts a public network itself, and only for `collect`. Only
 `repository` starts a program that does: git, for the one GitHub address confirmed
@@ -62,6 +202,44 @@ isolated Python process. There is no plugin loading, shell or bundled model.
 
 `scripts/`, `build_support/`, `tests/` and `evaluation/` are development tools
 and are not installed.
+
+### Adding a command group
+
+Write a module with `register(commands)` that calls `commands.add_parser(...)`
+and `set_defaults(run=function)`. `function(args)` prints its result with
+`console.result`, and may return an exit code. Raise `Denied` with fixed text to
+refuse, and give it a reason and a next step in `errors.REASONS`. Then add one line
+to `EXTENSIONS` in `cli.py`. If the group keeps its own kind of sealed record, add a
+read-only function to `status.OTHER_KINDS` and compiled patterns for its file names
+to `recovery.OTHER_FILES`. Until then `status` lists such a record as another kind,
+and `recover` and `--unverified` refuse it as soon as it holds one of those files.
+
+## What a record holds
+
+One folder per ID, mode 0700. Every file is mode 0600 and written once, except
+as noted.
+
+| File | Content |
+| --- | --- |
+| `authorization.json` | Permission, kind of record, opening time and a hash that seals them |
+| `attempt.json` | HTTPS and rehearsal only. Written before the request, so it stays spent |
+| `evidence.json`, `receipt.json` | Yes or no per control, bound to the permission; the evidence hash |
+| `report.json`, `report.md` | One result in two forms. The hash of the first is the fingerprint you approve |
+| `approval.json`, `education.md` | Attestations and the local draft |
+| `findings-event-NNNNNN.json` | One import or decision each, linked by hash |
+| `findings-head.json` | Last event, so a missing one is noticed. Replaced on each change |
+| `findings.json`, `.md`, `.sarif` | Exports. Replaced by the next export |
+| `check-report.json`, `.md`, `check-findings.json`, `brief*.txt` | A check of code, its findings file and fix briefs |
+| `crypto-report.json`, `.md`, `crypto-findings.json`, `brief*.txt` | The same from `crypto scan`, and from `check` before 0.5 |
+| `check-state.json` | What the next check needs: names of files, 16 bits for each line, what was not read, versions of the rules and advisories |
+| `scan-receipt.json` | The hashes of those files |
+| `revoked.json` | Withdrawal. Blocks everything except inspection and deletion |
+| `.retired` | Deletion began. The ID cannot be used again |
+
+A file is completed under a temporary name first. HTTPS record IDs come from the
+permission reference, so one permission cannot open two records in one home.
+Hashes find accidents and partial edits. They are not signatures: see the
+[threat model](#threat-model).
 
 ## Which rule protects it, and which test proves it
 
@@ -115,32 +293,3 @@ Each rule below was broken on purpose, one at a time. The named test then failed
 
 [CONTRIBUTING.md](../CONTRIBUTING.md#check-a-change) says how to run the tests.
 Known gaps are in [Limitations](limitations.md#what-the-tests-do-not-show).
-
-## What a record holds
-
-One folder per ID, mode 0700. Every file is mode 0600 and written once, except
-as noted.
-
-| File | Content |
-| --- | --- |
-| `authorization.json` | Permission, kind of record, opening time and a hash that seals them |
-| `attempt.json` | HTTPS and rehearsal only. Written before the request, so it stays spent |
-| `evidence.json`, `receipt.json` | Yes or no per control, bound to the permission; the evidence hash |
-| `report.json`, `report.md` | One result in two forms. The hash of the first is the fingerprint you approve |
-| `approval.json`, `education.md` | Attestations and the local draft |
-| `findings-event-NNNNNN.json` | One import or decision each, linked by hash |
-| `findings-head.json` | Last event, so a missing one is noticed. Replaced on each change |
-| `findings.json`, `.md`, `.sarif` | Exports. Replaced by the next export |
-| `check-report.json`, `.md`, `check-findings.json`, `brief*.txt` | A check of code, its findings file and fix briefs |
-| `crypto-report.json`, `.md`, `crypto-findings.json`, `brief*.txt` | The same from `crypto scan`, and from `check` before 0.5 |
-| `check-state.json` | What the next check needs: names of files, 16 bits for each line, what was not read, versions of the rules and advisories |
-| `scan-receipt.json` | The hashes of those files |
-| `revoked.json` | Withdrawal. Blocks everything except inspection and deletion |
-| `.retired` | Deletion began. The ID cannot be used again |
-
-A file is completed under a temporary name first. HTTPS record IDs come from the
-permission reference, so one permission cannot open two records in one home.
-Hashes find accidents and partial edits. They are not signatures: see the
-[threat model](threat-model.md).
-
-To add a command group, follow [the contributor notes](cli.md#for-contributors-adding-a-command-group).
