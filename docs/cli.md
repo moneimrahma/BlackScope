@@ -1,40 +1,8 @@
 # Using the command line
 
-`blackscope --help` lists every command by task. `blackscope COMMAND --help`
-shows its options, an example and the exit codes. Start with these two, which
-use fictional data and no network:
-
-```sh
-blackscope doctor
-blackscope rehearse
-```
-
-## Check your own code
-
-```sh
-blackscope check DIRECTORY --confirm-permission
-blackscope show ID
-```
-
-`check` reads the code in one directory and says what to fix, what is probably a
-weakness and what only you can answer. `--confirm-permission` states that you own the code or
-may review it. Nothing in the directory is run or changed, and no network is used unless you
-give and confirm a [GitHub address](github.md). `show` prints a saved summary again. The exit
-code is 0 for a finished check, whatever it found.
-
-| Option | Use |
-| --- | --- |
-| `--json`, `--sarif` | Print the whole report, or [the results for CI](check.md#use-it-in-ci), instead of the summary |
-| `--track new`, `--track ID` | Also put the results into a [findings record](check.md#follow-the-fixes) |
-| `--jobs NUMBER` | How many processes read files |
-| `--delete-by TIME` | When your use ends, 30 days from now if you leave it out |
-
-`crypto scan` is the cryptography part of `check` alone, and `crypto show` is the same as
-`show`.
-
-`advisories` keeps public advisories, so that lock files can be compared with them. Only
-`advisories update` with a confirmed address downloads anything. See
-[Packages with known advisories](dependencies.md).
+`blackscope --help` lists every command by task. `blackscope COMMAND --help` shows its options, an
+example and the exit codes. The guides explain [`check`](check.md), [`crypto`](crypto-scan.md),
+[reviews](reviews.md) and [`findings`](findings.md). This page has what they share.
 
 ## Find your place
 
@@ -57,7 +25,7 @@ and findings are left out. Record IDs are still private.
 | no result, attempt spent | The one permitted request was used and gave no evidence. |
 | NEEDS RECOVERY | A command was interrupted. Use `recover`. |
 | DELETE DUE | Permission ended or was withdrawn. Inspect, then delete by hand. |
-| places to change, places to look at, scan saved | A record of [your code](#check-your-own-code). |
+| places to change, places to look at, scan saved | A record of [your code](check.md). |
 | open findings, no open findings | A record of [imported findings](findings.md), counted by state. |
 | other kind of record | Another version keeps it. Not checked here. |
 | report cannot be checked | The evidence is sound. The saved report was changed or written by another version. |
@@ -76,7 +44,7 @@ and findings are left out. Record IDs are still private.
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | `doctor` found something to fix. |
+| 1 | `doctor` found something to fix, or `check`, `again` or `crypto scan` found files of code or settings but read none. |
 | 2 | Refused. Lines after `Denied:` say what changed, why, and what to do next. |
 | 3 | BlackScope stopped unexpectedly, or could not deliver the result (for example, a full disk or closed pipe). Work may have been saved. Run `blackscope status`. |
 | 130, 143, 129 | Stopped by Ctrl-C, a termination request or a closed terminal. If the work was already saved, the message says so. |
@@ -161,14 +129,3 @@ keep their fingerprint and can still be approved, inspected and deleted. They ar
 never rewritten. A report that matches neither form is left as it is. It cannot be
 approved, but its evidence can still be reviewed and the record can be deleted.
 Older versions of BlackScope refuse the new format.
-
-## For contributors: adding a command group
-
-Write a module with `register(commands)` that calls `commands.add_parser(...)`
-and `set_defaults(run=function)`. `function(args)` prints its result with
-`console.result`, and may return an exit code. Raise `Denied` with fixed text to
-refuse, and give it a reason and a next step in `errors.REASONS`. Then add one line
-to `EXTENSIONS` in `cli.py`. If the group keeps its own kind of sealed record, add a
-read-only function to `status.OTHER_KINDS` and compiled patterns for its file names
-to `recovery.OTHER_FILES`. Until then `status` lists such a record as another kind,
-and `recover` and `--unverified` refuse it as soon as it holds one of those files.

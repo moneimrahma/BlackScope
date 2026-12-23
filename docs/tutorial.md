@@ -1,31 +1,15 @@
 # Tutorial: your first ten minutes
 
-You will install BlackScope, run one demonstration and read three reports.
-Everything is fictional. Nothing you do here contacts another company or needs an
-account, a key or a server.
+You will install BlackScope, run one demonstration and read three reports. Everything is
+fictional. It needs no account, key or server.
+
+**The demonstration works only on Linux with x86-64.** On Linux with ARM or on a Mac, install BlackScope and run
+`blackscope check examples/code_check --confirm-permission` instead. [Check](check.md#read-the-result) explains what you see.
 
 ## 1. Install
 
-You need Linux on x86-64, Python 3.12 or newer, Git and OpenSSL. On a fresh
-Ubuntu or Debian, install what may be missing:
-
-```sh
-sudo apt-get update
-sudo apt-get install -y git openssl python3-venv
-```
-
-Then:
-
-```sh
-git clone https://github.com/moneimrahma/BlackScope.git
-cd BlackScope
-python3 scripts/install.py
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-**Do not skip the last line.** It lets this terminal find the `blackscope` command.
-If you see `blackscope: command not found`, now or in a new terminal, run that line
-again. More options are in [Install](install.md).
+Follow [the steps in the README](../README.md#try-it), up to `blackscope doctor`. If you see
+`blackscope: command not found`, now or in a new terminal, run the `export` line again.
 
 ## 2. Run the demonstration
 
@@ -33,9 +17,8 @@ again. More options are in [Install](install.md).
 python3 scripts/demo.py
 ```
 
-It has six numbered steps and prints each command before it runs, with its output
-and how long it took. In step 6 one command answers `Denied`. That is part of the
-demonstration.
+It prints each command before it runs, with its output and time. In step 6 one command
+answers `Denied`. That is part of the demonstration.
 
 If it stops early, the last lines say why. Most often `blackscope doctor` names
 something to install or a folder permission to correct.
@@ -122,6 +105,7 @@ The ID itself stays reserved. [Install](install.md#remove) explains how to remov
 ## Where to go next
 
 - Review a configuration of your own, with the owner's permission:
-  [Assessment workflow](assessment-workflow.md).
+  [Review a configuration](reviews.md).
+- Check your own code: [Check](check.md).
 - Import your own findings: [Findings](findings.md).
 - Read [what BlackScope cannot do](limitations.md) before you rely on it.

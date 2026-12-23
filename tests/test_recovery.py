@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from blackscope import cli, policy, recovery, status, storage, workflow
 from scripts.audit import check_file
+from tests.systems import COMPLETE, ONLY, complete
 from tests.test_findings import EXAMPLES
 
 CRASH = Path(__file__).with_name("crash.py")
@@ -191,6 +192,8 @@ class Killed(Store):
             for saved in (False, True):
                 for error, code in ((KeyboardInterrupt, 130), (OSError, 2)):
                     with self.subTest(start=start[0], saved=saved, code=code):
+                        if start == ("rehearse",) and not COMPLETE:
+                            self.skipTest(ONLY)
                         attempt(start, use, saved, error, code)
 
     def test_assess(self):
@@ -340,6 +343,7 @@ class Killed(Store):
                         self.assertEqual(self.files(key)["evidence.json"], evidence)
             self.assertGreater(stop, 2)
 
+    @complete
     def test_rehearsal_and_signals(self):
         for stop in (3, 9, 14, 17, 26, 40):
             self.fresh()
@@ -366,6 +370,7 @@ class Killed(Store):
             for key in self.keys():
                 self.settle(key)
 
+    @complete
     def test_a_signal_while_waiting_for_a_child_never_hangs(self):
         """A signal just after Popen polls for its lock leaves the lock taken.
 

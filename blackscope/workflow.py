@@ -3,7 +3,7 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
-from . import stopping
+from . import stopping, system
 from .assessment import (
     consistent_cookies,
     declarations,
@@ -245,6 +245,7 @@ def _capture(key, source, *, confirmed=False, hardened=None):
         ),
         "Separate HTTPS consent required",
     )
+    require(source != "https" or system.complete(), "Collect requires Linux x86-64")
     require(
         not any(
             os.path.lexists(folder / name) for name in ("evidence.json", "receipt.json")

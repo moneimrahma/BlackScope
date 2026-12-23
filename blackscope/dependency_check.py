@@ -223,10 +223,15 @@ def _held(lock):
     )
 
 
+def indexes(paths):
+    """The package indexes of the lock files among paths."""
+    tools = {_tool(path) for path in paths if locks.reader(path) is not None}
+    return {INDEXES.get(tool, locks.PYPI) for tool in tools}
+
+
 def ages(paths):
     """{package index: day of the newest advisory kept} for the lock files among paths."""
-    tools = {_tool(path) for path in paths if locks.reader(path) is not None}
-    wanted = {INDEXES.get(tool, locks.PYPI) for tool in tools}
+    wanted = indexes(paths)
     return {name: day[:10] for name, day in dates().items() if name in wanted}
 
 

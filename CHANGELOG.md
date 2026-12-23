@@ -1,9 +1,45 @@
 # Changelog
 
-No version has been released. The [capability matrix](docs/capabilities.md) compares
-the newest one with 0.2.0.dev0 (`5dd6e10`).
+No version has been released. [What was measured](docs/measurements.md) names the
+commit of each result.
 
-## Unreleased · 0.5.0.dev0
+## Unreleased · 0.6.0.dev0
+
+**Added**
+
+- [`blackscope paste`](docs/check.md#fix-it-with-your-coding-assistant) prints one text that tells
+  your coding assistant to fix everything the last check found, and nothing else.
+- `blackscope again` checks the same project once more and compares: what is new, still there, gone,
+  or could not be compared. Gone means only that the scan no longer sees it.
+  If nothing changed, it says what a person has to decide instead of asking for another round.
+- BlackScope runs on Linux with ARM and on macOS with Apple silicon, there with Python 3.13 or
+  newer. Only `rehearse` and `collect` still need Linux with x86-64. What is
+  [weaker on macOS](docs/limitations.md#systems) is listed.
+
+**Changed**
+
+- `check`, `again` and `crypto scan` exit with 1 if there are files of code or settings but not one
+  was read. Before, they exited with 0.
+- `doctor` checks only what the system can do, and names the rest in one sentence.
+- `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
+  weakening tests and made-up repairs. Before, it asked to stop after each step.
+  It says each rule once, and leaves reasons, most example code and tests to the `brief-NAME.txt` files.
+- The [example shop](examples/code_check) has a few weaknesses on purpose, so that each part of the result shows
+  something. Before, it had only cryptography.
+- The documents are shorter: ten pages in `docs` instead of 23. Figures and known gaps are kept.
+- A check keeps one more private file, `check-state.json`. Version 0.5 refuses such records and
+  leaves them as they are.
+
+**Fixed**
+
+- `check` asks about debug mode in Django and Flask if another line or file sets it too. It
+  reports `curl -k` to another computer even if an option or a header names this one, and a
+  cookie without protection even if the file sets `secure` for something else.
+- In a project with more than 10,000 results, each kind of result keeps a share of the places.
+- A group of packages in the terminal shows the one with the most serious advisory.
+- `check` finds keys in UTF-16 files of every kind that it reads, as some Windows programs write them.
+
+## 0.5.0.dev0
 
 **Added**
 
@@ -18,10 +54,10 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   file to file in Python, JavaScript, TypeScript, Go and Java. Only what the code
   shows in one place is called a problem. An input that seems to reach a dangerous call is
   probably a weakness, and the rest is a question. The README says [what was
-  measured](README.md#what-was-measured), the [limitations](docs/limitations.md#code-scan) name
-  known mistakes, and a [comparison](docs/comparison.md) shows other scanners beside it.
+  measured](docs/measurements.md), the [limitations](docs/limitations.md#code-scan) name
+  known mistakes, and a [comparison](docs/measurements.md) shows other scanners beside it.
 - A fix brief for each recommendation of the check, with an example for common frameworks.
-- `check` compares the versions in [lock files](docs/dependencies.md) with published
+- `check` compares the versions in [lock files](docs/check.md#packages-with-known-advisories) with published
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.
 - Lists of packages up to 32 MiB are read, also from GitHub.
@@ -60,12 +96,12 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - Fix briefs: plain text for a developer or a coding assistant, with the places, what to use
   instead, what else must change and how to test it.
 - `crypto-findings.json`, which `findings import` accepts, to track each result to its fix.
-- [GitHub addresses](docs/github.md): `check` can download one state of a repository, after
+- [GitHub addresses](docs/check.md#check-a-github-repository): `check` can download one state of a repository, after
   you confirm the address, and removes the copy at the end.
 - Other weaknesses: `check` can run Opengrep if you install it and
   name rules. BlackScope includes neither.
-- [Evaluation of the code scan](docs/quantum-evaluation.md), with labels frozen before the
-  first run. [On real public projects](README.md#what-was-measured) the scan misses most uses
+- [Evaluation of the code scan](evaluation/README.md), with labels frozen before the
+  first run. [On real public projects](docs/measurements.md) the scan misses most uses
   that go through a project's own classes, constants or files.
 - An [example project](examples/code_check) with its [reports](examples/reports).
 
@@ -105,7 +141,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   finding says when it may not apply and how to check a change.
 - [Installer](docs/install.md) with upgrade, rollback, offline use and removal;
   identical builds from one commit; dependency inventory; upgrade and advisory checks.
-- [Findings evaluation](docs/evaluation.md) with labels frozen before scoring.
+- [Findings evaluation](evaluation/README.md) with labels frozen before scoring.
 - Issue templates. CI on Python 3.12 to 3.15 and on OpenSSL 3.5.
 
 **Changed**

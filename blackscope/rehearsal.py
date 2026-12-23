@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import collection, stopping, workflow
+from . import collection, stopping, system, workflow
 from .policy import Denied, now, require, stamp
 
 
@@ -21,10 +21,7 @@ def _channel(hardened, *, lifecycle=False):
     require(type(hardened) is bool)
     require(type(lifecycle) is bool and (not lifecycle or hardened))
     profile = "hardened" if hardened else "initial"
-    require(
-        sys.platform == "linux" and os.uname().machine == "x86_64",
-        "Lab requires Linux x86-64 with seccomp",
-    )
+    require(system.complete(), "Lab requires Linux x86-64 with seccomp")
     isolated = {
         "env": {},
         "cwd": "/",
@@ -133,6 +130,7 @@ def observe(hardened, current):
 
 def run(*, approve_outline, progress=lambda step: None):
     require(type(approve_outline) is bool)
+    require(system.complete(), "Lab requires Linux x86-64 with seccomp")
     ids = []
     hashes = []
     for hardened in (False, True):

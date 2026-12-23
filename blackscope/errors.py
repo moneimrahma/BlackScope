@@ -22,6 +22,7 @@ MISSING = object()
 
 STATUS = "blackscope status"
 DOCTOR = "blackscope doctor"
+OWN = "To check your own code: blackscope check DIRECTORY --confirm-permission"
 GRANT_FILE = "Correct the private authorization file to match the owner's written permission. Never widen or extend it yourself."
 NEW_GRANT = "Stop. Ask the owner for new written permission. Never extend the old one."
 KEEP = "Keep the record unchanged and private. Check it with: blackscope status {id}"
@@ -172,6 +173,22 @@ REASONS = {
     "This record is not a code scan": (
         "show reads the records that check and crypto scan make.",
         "Copy the ID of a code scan from: blackscope status",
+    ),
+    "There is no check to compare with": (
+        "BlackScope keeps no usable check of that project. A check that was deleted, withdrawn or has expired does not count.",
+        "Start with: blackscope check DIRECTORY --confirm-permission",
+    ),
+    "There is no check of this folder": (
+        "paste prints the text of the project whose folder you are in, so that the text of another project does not reach the wrong assistant.",
+        "Go to the folder of the project, or name the check: blackscope paste ID. The summary of a check begins with its ID.",
+    ),
+    "Name the directory to check again": (
+        "The path of that project has unusual characters, so BlackScope does not guess it.",
+        "blackscope again DIRECTORY --confirm-permission",
+    ),
+    "This record has no text to paste": (
+        "The version that made this record did not write one.",
+        "Make a new one: blackscope check DIRECTORY --confirm-permission",
     ),
     "This permission does not cover a code scan": (
         "The stored permission is for something else.",
@@ -441,8 +458,12 @@ REASONS = {
         KEEP,
     ),
     "Lab requires Linux x86-64 with seccomp": (
-        "The rehearsal needs isolation that this computer does not offer.",
-        DOCTOR,
+        "rehearse and collect work only on Linux with x86-64.",
+        OWN,
+    ),
+    "Collect requires Linux x86-64": (
+        "rehearse and collect work only on Linux with x86-64.",
+        OWN,
     ),
     "Lab unavailable or failed; no fallback": (
         "The fictional application could not be started or did not answer.",
@@ -798,6 +819,7 @@ WRITERS = (
     "revoke",
     "delete",
     "check",
+    "again",
 )
 REVIEW_ONLY = (
     "assess",

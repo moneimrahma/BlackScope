@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from blackscope import crypto_recommend, weakness_brief, weakness_scan
 from blackscope.weakness import FACTS, RULES, SEVERITIES, Step, Weakness
-from blackscope.weakness_advice import ADVICE, STAYS
+from blackscope.weakness_advice import ADVICE, OWN_DATA, STAYS
 from blackscope.weakness_fix import RAW_BODY, WAYS, in_framework
 from blackscope.weakness_recommend import (
     BUILT_ON,
@@ -355,6 +355,15 @@ class SeverityTests(unittest.TestCase):
                 asked = self.level(rule, "others-ask", certainty="check")
                 self.assertEqual(strong, asked)
 
+    def test_the_reason_names_the_check_that_is_missing(self):
+        for rule, words in (
+            ("missing-sign-in-check", "asks for a sign-in"),
+            ("missing-owner-check", "checks whose record it is"),
+            ("missing-role-check", "checks the role"),
+        ):
+            reason = advised(rule, certainty="check")["severity_reason"]
+            self.assertIn(f"No other route was seen that {words}", reason)
+
     def test_packages(self):
         rule = "known-vulnerable-dependency"
         self.assertEqual("medium", self.level(rule))
@@ -686,6 +695,39 @@ class RecommendTests(unittest.TestCase):
 
 
 class ExampleTests(unittest.TestCase):
+    def test_checking_certificates_never_costs_the_encryption(self):
+        rule = {"rule": "unsafe-transport", "api": "tls.certificate-check", "cwe": 295}
+        shown = advised(path="a.js", **rule)
+        general, database = shown["examples"]
+        self.assertEqual("For a connection to a database", database["for"])
+        self.assertIn("Keep ssl,", database["text"])
+        step, _, after = database["text"].partition("rejectUnauthorized: false. ")
+        self.assertTrue(after.startswith("Then look at the connection address"))
+        self.assertIn("take out sslmode", after.split(". ")[0])
+        self.assertIn("ssl: { ca:", database["code"])
+        self.assertNotIn("rejectUnauthorized", database["code"])
+        self.assertIn("Do not take out ssl or tls as a whole", shown["avoid"][0])
+        self.assertIn("keep the setting around it", shown["replacement"])
+        # verify=False of a client for https says nothing about the encryption.
+        for table in EVERY:
+            for key, fix in table.get("check-certificates", {}).items():
+                if key not in ("requests", "httpx"):
+                    with self.subTest(key=key):
+                        self.assertRegex(fix.text, r"\b[Kk]eep\b")
+                        self.assertNotRegex(
+                            fix.text, r"(Remove|Take out) (?!only|the own)"
+                        )
+
+    def test_made_up_values_of_examples_are_named(self):
+        for key in ("javascript", "python"):
+            text = TABLES[key]["stop-running-input-as-command"][key].text
+            self.assertIn("The time limit is an example", text)
+            text = TABLES[key]["limit-addresses-the-server-calls"]["any-address"].text
+            self.assertIn("The example only sends. To read an answer", text)
+        also = " ".join(ADVICE["verify-token"].also_change)
+        self.assertIn("issuer and audience in an example are made up", also)
+        self.assertIn("writes no iss and aud", also)
+
     def test_tokens_need_issuer_audience_and_an_end(self):
         for table in EVERY:
             for key, fix in table.get("verify-token", {}).items():
@@ -740,6 +782,13 @@ class BriefTests(unittest.TestCase):
         self.assertLess(text.index("FOUND IN THE CODE"), text.index("TO CHECK\n"))
         self.assertEqual({name: text}, weakness_brief.briefs(report))
         self.assertLessEqual(max(map(len, weakness_brief.RULES.split("\n"))), 92)
+
+    def test_a_step_does_not_repeat_the_rule_about_tests(self):
+        self.assertIn("11. Test only on a copy", weakness_brief.RULES)
+        for rule in RULES:
+            text = "".join(weakness_brief.briefs(self.report(weakness(rule))).values())
+            self.assertNotIn(OWN_DATA, text)
+            self.assertRegex(text, r"\nHOW TO TEST\n\w.*\.\n")
 
     def test_names_from_the_code_cannot_give_orders(self):
         report = self.report(

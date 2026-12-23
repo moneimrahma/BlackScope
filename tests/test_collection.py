@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 
 from blackscope import assessment, cli, collection, policy, workflow
 from blackscope.storage import save, workspace
+from tests.systems import complete
 
 ADDRESS = "93.184.216.34"
 HOST = "demo.example"
@@ -37,6 +38,7 @@ class IsolatedSocket(socket.socket):
         return ADDRESS, 443
 
 
+@complete
 class Collection(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

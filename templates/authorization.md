@@ -11,7 +11,7 @@ Use this with the owner, never in an issue. Do not include credentials.
 - Permitted activity: offline snapshot review OR a separately approved single
   public HTTPS metadata request, never both
 - For HTTPS only: exact resource, unique grant reference, permission for
-  public DNS resolution and one unauthenticated GET per [collection guide](../docs/https.md)
+  public DNS resolution and one unauthenticated GET per [guide](../docs/reviews.md#one-https-request)
 - Attempt, time and response limits; no retries or follow-up without a fresh grant:
 - Start and expiry (UTC); withdrawal contact and stop procedure:
 - Evidence location, access, retention and deletion agreement:
@@ -19,5 +19,5 @@ Use this with the owner, never in an issue. Do not include credentials.
 - Status: pending / approved / withdrawn
 
 Keep the original privately. Only after approval prepare the minimized input
-described in [the workflow](../docs/assessment-workflow.md). Record the
+described in [the guide](../docs/reviews.md). Record the
 generated assessment ID here. This record does not authorize publication.

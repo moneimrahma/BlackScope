@@ -15,6 +15,7 @@ from blackscope import (
     status,
     workflow,
 )
+from tests import systems
 from tests.test_findings import EXAMPLES, Findings
 from tests.test_findings_matching import native
 from tests.test_recovery import FLAGS, ID, Store
@@ -238,7 +239,7 @@ class Combined(Findings):
             ("export", self.key, "--format", "json", "--stdout"),
             ("export", self.key),
         ):
-            with open("/dev/full", "w") as full:
+            with systems.full() as full:
                 pid = os.fork()
                 if pid == 0:
                     os.dup2(full.fileno(), 1)

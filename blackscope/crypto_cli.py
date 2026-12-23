@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from . import console, crypto_store
+from . import console, crypto_store, system
 from .crypto_walk import shown
 from .policy import Denied, encode, now, require
 from .storage import store
@@ -79,6 +79,7 @@ def root(text):
         path.is_dir() and os.access(path, os.R_OK | os.X_OK),
         "That is not a directory you can read",
     )
+    path = system.spelled(path)
     private = private_store()
     require(
         private is None
@@ -157,6 +158,10 @@ def run(args):
         args.sarif = False
         check.run_show(args)
         return
+    from .check_report import nothing_read
+
     start = now()
     crypto_store.deadline(args.delete_by, start)
-    deliver(args, perform(root(args.directory), start, args))
+    report = perform(root(args.directory), start, args)
+    deliver(args, report)
+    return nothing_read(report)

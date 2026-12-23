@@ -17,22 +17,14 @@ from hashlib import sha1
 from pathlib import Path
 from unittest.mock import patch
 
-from blackscope import cli, errors, programs, repository
+from blackscope import cli, errors, programs, repository, system
 from blackscope.policy import Denied
+from tests.systems import gone
 
 ROOT = Path(__file__).resolve().parents[1]
 STAND_IN = Path(__file__).with_name("remote_stand_in.sh")
 ADDRESS = "https://github.com/example-owner/example-app"
 STOPPED = 128 + signal.SIGINT
-
-
-def gone(number):
-    """True if the process ended. One that waits to be collected has ended too."""
-    try:
-        text = Path(f"/proc/{number}/stat").read_text()
-    except (FileNotFoundError, ProcessLookupError):
-        return True
-    return text.rpartition(")")[2].split()[0] == "Z"
 
 
 class Served(unittest.TestCase):
@@ -320,7 +312,7 @@ class Hostile(Served):
                 b"link/escaped",
                 b"new\nline\x1b\\",
                 b"twice",
-                b"\xff",
+                *(() if system.MAC else (b"\xff",)),
             },
         )
         self.assertEqual(files[b"twice"], b"text\n")
@@ -340,6 +332,8 @@ class Hostile(Served):
                 ("model.bin", "large-file-pointer"),
                 ("twice/escaped", "unusable-name"),
                 ("\\udcff\\x1b", "symbolic-link"),
+                # macOS takes no name that is not valid UTF-8.
+                *((("\\udcff", "unusable-name"),) if system.MAC else ()),
             },
         )
         self.assertEqual(sum(result["left_out"]["counts"].values()), len(left))
@@ -670,7 +664,8 @@ class Programs(unittest.TestCase):
         self.assertTrue(gone(int(out)))
 
     def test_it_has_no_terminal_and_a_small_environment(self):
-        _, out, _ = self.shell('cut -d " " -f 1,6 "/proc/$$/stat"')
+        text = "import os; print(os.getpid(), os.getsid(0))"
+        _, out, _ = self.shell(f"exec '{sys.executable}' -I -c '{text}'")
         number, session = out.split()
         self.assertEqual(number, session)
         with patch.dict(os.environ, SECRET_NAME="x"):

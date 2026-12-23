@@ -11,6 +11,7 @@ import re
 
 from .crypto_brief import BEGIN, END, MOST_IN_BRIEF, MOST_IN_PLAN, shown
 from .weakness import CHECK, FOUND
+from .weakness_advice import OWN_DATA
 from .weakness_recommend import PROBABLE, group, ordinary
 
 HIDDEN = "(unusual name, not shown here: look up this ID in the report)"
@@ -65,19 +66,25 @@ does not prove that it is repaired or that the program still works.
 """
 
 
-def _named(path):
+def named(path):
     return shown(path) or HIDDEN
 
 
-def _place(entry):
-    text = f"{entry['id']}  {_named(entry['path'])}  line {entry['line']}"
+def _place(entry, new=()):
+    text = f"{entry['id']}  {named(entry['path'])}  line {entry['line']}"
     subject = entry.get("subject") or ""
     name, _, version = subject.partition(" ")
     if ordinary(name) and (name == subject or VERSION.fullmatch(version)):
         text += f"  {json.dumps(subject)}"
     lines = [f"{text}  {entry['what']}"]
+    if entry["id"] in new:
+        lines.append(
+            "    NEW since the last scan. A change since then may have caused it."
+        )
+    if entry["test_code"]:
+        lines.append("    This is test code.")
     lines += [
-        f"    {number}. {_named(step['path'])} line {step['line']}: {step['what']}"
+        f"    {number}. {named(step['path'])} line {step['line']}: {step['what']}"
         for number, step in enumerate(entry["steps"], 1)
     ]
     if entry["note"]:
@@ -87,16 +94,17 @@ def _place(entry):
     return "\n".join(lines)
 
 
-def _places(recommendation, items, most):
+def _places(recommendation, items, most, new=()):
     entries = [items[name] for name in recommendation["items"]]
     entries.sort(key=lambda entry: list(KINDS).index(group(entry)))
     lines, heading = [BEGIN], None
+    entries.sort(key=lambda entry: entry["id"] not in new)
     for entry in entries[:most]:
         kind = KINDS[group(entry)]
         if kind != heading:
             lines.append(kind)
             heading = kind
-        lines.append(_place(entry))
+        lines.append(_place(entry, new))
     lines.append(END)
     if len(entries) > most:
         lines.append(
@@ -138,7 +146,8 @@ def _task(recommendation, items, most):
     parts += [
         ("WHAT ELSE MUST CHANGE", _bullets(recommendation["also_change"])),
         ("WHAT MUST NOT HAPPEN", _bullets(recommendation["avoid"])),
-        ("HOW TO TEST", recommendation["check"]),
+        # Rule 11 already says it, once for all steps.
+        ("HOW TO TEST", recommendation["check"].removesuffix(OWN_DATA).rstrip()),
     ]
     return "\n\n".join(f"{name}\n{text}" for name, text in parts)
 
@@ -160,14 +169,14 @@ places may exist.
 """
 
 
-def _weaknesses(report):
+def weaknesses(report):
     return [one for one in report["recommendations"] if "class" in one]
 
 
-def update(one, report):
-    """The places of one package, for a plan that explained such an update before."""
+def places(one, report, new=()):
+    """The places of one step of a plan. new: IDs that the last scan did not have."""
     items = {item["id"]: item for item in report["items"]}
-    return f"PLACES\n{_places(one, items, MOST_IN_PLAN)}"
+    return f"PLACES\n{_places(one, items, MOST_IN_PLAN, new)}"
 
 
 def steps(report):
@@ -175,7 +184,7 @@ def steps(report):
     items = {item["id"]: item for item in report["items"]}
     return [
         (one["title"], one["severity"], _task(one, items, MOST_IN_PLAN))
-        for one in _weaknesses(report)
+        for one in weaknesses(report)
     ]
 
 
@@ -193,5 +202,5 @@ def briefs(report):
                 _sources(report, one["sources"]) + "\n",
             ]
         )
-        for one in _weaknesses(report)
+        for one in weaknesses(report)
     }

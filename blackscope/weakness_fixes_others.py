@@ -892,13 +892,13 @@ service firebase.storage {
     },
     "check-certificates": {
         "settings": fix(
-            "Take out the option or variable that switches the check off. For an authority of your own, name its certificate: NODE_EXTRA_CA_CERTS for Node.js, --cacert for curl.",
+            "Take out only the option or variable that switches the check off, and keep https. For an authority of your own, name its certificate: NODE_EXTRA_CA_CERTS for Node.js, --cacert for curl.",
             "",
             "node-cli",
             "curl",
         ),
         "go": fix(
-            "Take out InsecureSkipVerify. For an authority of your own, add its certificate to RootCAs.",
+            "Take out only InsecureSkipVerify and keep the tls.Config, even if it is then empty. Without it, clients such as go-redis connect without encryption. For an authority of your own, add its certificate to RootCAs.",
             """\
 pool, err := x509.SystemCertPool()
 if err != nil {
@@ -912,7 +912,7 @@ config := &tls.Config{RootCAs: pool}
             "go-tls-config",
         ),
         "java": fix(
-            "Remove the own TrustManager and HostnameVerifier that accept everything. For an authority of your own, make a trust store with its certificate.",
+            "Remove the own TrustManager and HostnameVerifier that accept everything, and keep the encrypted connection. For an authority of your own, make a trust store with its certificate.",
             """\
 java -Djavax.net.ssl.trustStore=/etc/app/trust.p12 -jar app.jar
 """,
@@ -937,12 +937,12 @@ echo "SHA256  install.sh" | sha256sum --check && sh install.sh
             "fly",
         ),
         "go": fix(
-            "Change the address to https. For PostgreSQL use sslmode=verify-full.",
+            "Change the address to https. For PostgreSQL use sslmode=verify-full, and name the certificate of its authority with sslrootcert if the provider has one of its own.",
             "",
             "go-tls-config",
         ),
         "java": fix(
-            "Change the address to https. For PostgreSQL use sslmode=verify-full.",
+            "Change the address to https. For PostgreSQL use sslmode=verify-full, and name the certificate of its authority with sslrootcert if the provider has one of its own.",
             "",
             "java-http",
         ),

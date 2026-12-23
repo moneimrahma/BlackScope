@@ -1,7 +1,7 @@
 # Tern & Tide, a fictional shop
 
-This small application exists only to show what `blackscope check` finds. No such
-company, customer or key exists, and nothing here is meant to be run.
+**This code is unsafe on purpose.** It exists only to show what `blackscope check` finds. Never run it, and never copy
+it into a real application. No such company, customer or key exists.
 
 ```sh
 blackscope check examples/code_check --confirm-permission

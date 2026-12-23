@@ -580,8 +580,6 @@ class Database:
 
 # Judging conditions
 
-ROLE_CALLS = ("auth", ".", "role", "(", ")")
-
 
 def _stripped(parts):
     """Leave out brackets, "select" and casts around the only value of a part."""

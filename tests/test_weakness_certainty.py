@@ -69,6 +69,23 @@ class Certainty(unittest.TestCase):
                 self.assertEqual(before["id"], now["id"])
                 self.assertEqual(severity(before), severity(now))
 
+    def test_many_of_one_kind_leave_room_for_the_others(self):
+        many = [
+            Weakness("secret-in-code", "a.yml", n, FOUND, "Seen") for n in range(1, 9)
+        ]
+        few = [Weakness("command-injection", "z.py", n, FOUND, "Seen") for n in (1, 2)]
+        test = [Weakness("xss", "tests/a.py", 1, FOUND, "Seen")]
+        results = weakness_scan.entries([*many, *few, *test])
+        self.assertEqual(weakness_scan.most(results), results)
+        with mock.patch.object(weakness_scan, "MAX_RESULTS", 5):
+            kept = weakness_scan.most(results)
+        self.assertEqual(kept, [entry for entry in results if entry in kept])
+        self.assertEqual(
+            [(e["class"], e["line"]) for e in kept],
+            [("secret-in-code", n) for n in (1, 2, 3)]
+            + [("command-injection", n) for n in (1, 2)],
+        )
+
     def test_a_whole_scan(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "app.py").write_text(APP)

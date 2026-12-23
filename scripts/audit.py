@@ -13,6 +13,11 @@ from contextlib import chdir
 from hashlib import sha256
 from pathlib import Path
 
+# Standard runners, which are free for a public repository.
+RUNNERS = {
+    f"runs-on: {name}"
+    for name in ("ubuntu-24.04", "ubuntu-26.04", "ubuntu-24.04-arm", "macos-15")
+}
 PINS = {"flit_core": "4.2.0", "ruff": "0.17.8"}
 SECRET = re.compile(
     rb"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|"
@@ -22,10 +27,10 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
-    "code-check-brief.txt": "99dec384e405ae81ef9af1947903b743e34d4283f7e49e0f1492999cdf79cc1f",
-    "code-check.json": "887c40d2015da473b7fcefaa2225177b0e29fd19c4ed90928516cfb4d6de7add",
-    "code-check.md": "331b8703f0fef6a56c2917b1d79854e9cde8ba3a0d53870e5817196df5d7f47f",
-    "code-check.txt": "514692336bce2adbde401f70c9a25dc8928a841e6626e544f9be297532d771af",
+    "code-check-brief.txt": "54af26931870b90e83643b11ec616ba29157830c64ddbe59e85415f038ad986c",
+    "code-check.json": "1cc24728075159242ea072dc18b51c8bb77df7edd4319da808d325d613cc1d68",
+    "code-check.md": "1a701160a479e18366c0a4514303375a20fb27199e089cfe60801ec20cb7466f",
+    "code-check.txt": "3144c23540140d5919fc7829fb6fd1b2bc6e9af69fb706c58ad495e0e7908a07",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
     "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",
@@ -164,8 +169,9 @@ def files():
         [line for line in lines if line.startswith("permissions:")]
         == ["permissions: {}"]
         and runners
-        and set(runners) <= {"runs-on: ubuntu-24.04", "runs-on: ubuntu-26.04"}
-        and lines.count("timeout-minutes: 10") == len(runners),
+        and set(runners) <= RUNNERS
+        and lines.count("timeout-minutes: 10") + lines.count("timeout-minutes: 20")
+        == len(runners),
         "Missing workflow restriction",
     )
     for forbidden in (

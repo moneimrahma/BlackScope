@@ -11,7 +11,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 
-from . import crypto_registry
+from . import system
 from . import weakness_models as models
 
 MAX_CALLS = 7  # functions of the project inside each other
@@ -103,7 +103,6 @@ MERGES = frozenset(
     "Object.assign _.extend _.merge _.assign _.defaults lodash.merge lodash.extend "
     "lodash.assign extend merge".split()
 )
-STRIPE = re.compile(r"(?i)stripe")
 SQL_READ = re.compile(
     r"(?is)\s*select\s+(?P<columns>.{1,1000}?)\s+from\s+[\"\x60]?(?:\w+[\"\x60]?\.[\"\x60]?)?(?P<table>\w+)"
 )
@@ -418,7 +417,7 @@ class Reader:
         self.until, self.cut = MAX_EACH, False
         self.end = time.process_time() + EACH_SECONDS
         self.results, self.stopped = {}, 0  # of functions, and how many were cut off
-        used = crypto_registry._memory()
+        used = system.memory()
         self.enough, self.most = used + MEMORY, used + 2 * MEMORY
         self.modules, self.running = {}, set()
         self.g, self.g_records = None, {}  # what Flask keeps for one request
@@ -438,10 +437,10 @@ class Reader:
         """Begin with a new function, which gets its own share of the steps."""
         self.entries.clear()
         self.signs.clear()
-        if crypto_registry._memory() > self.enough:
+        if system.memory() > self.enough:
             self.results.clear()  # They only save time, and gather over a project.
             gc.collect()
-            self.enough = max(self.enough, crypto_registry._memory() + MEMORY // 4)
+            self.enough = max(self.enough, system.memory() + MEMORY // 4)
         self.cut = self.steps >= MAX_STEPS
         self.until = min(self.steps + each, MAX_STEPS)
         self.end = time.process_time() + EACH_SECONDS
@@ -451,7 +450,7 @@ class Reader:
         self.steps += 1
         if not self.steps % 64 and time.process_time() > self.end:
             self.until = self.steps  # Nothing more for this function.
-        if not self.steps % 4096 and crypto_registry._memory() > self.most:
+        if not self.steps % 4096 and system.memory() > self.most:
             self.results.clear()
             self.until = self.steps
         return self.steps > self.until
