@@ -8,13 +8,13 @@ Run from the checkout root with the pinned flit_core installed.
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import venv
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 
@@ -493,14 +493,19 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         head = make_wheel("HEAD", root / "head")
-        for commit in BASELINES:
-            old = make_wheel(commit, root / commit)
-            for number, step in enumerate((upgrade, downgrade)):
-                folder = root / f"{commit[:7]}-{number}"
-                step(folder, commit, old, head)
-                shutil.rmtree(folder)
-        old = make_wheel(WITH_SCANNER, root / WITH_SCANNER)
-        scans(root / "scans", WITH_SCANNER, old, head)
+        older = {c: make_wheel(c, root / c) for c in (*BASELINES, WITH_SCANNER)}
+        steps = [
+            (step, commit) for commit in BASELINES for step in (upgrade, downgrade)
+        ]
+        steps.append((scans, WITH_SCANNER))
+        # Each step has a folder and an environment of its own.
+        with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+            running = [
+                pool.submit(step, root / f"{number}", commit, older[commit], head)
+                for number, (step, commit) in enumerate(steps)
+            ]
+            for step in running:
+                step.result()
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ jobs:
   source:
     name: Source review and lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -22,6 +22,7 @@ jobs:
         run: |
           python3 -I scripts/audit.py
           python3 -I scripts/inventory.py --check
+          python3 -I scripts/run_tests.py --check
       - name: Lint with pinned tools
         run: |
           python3.12 -m venv .venv
@@ -33,7 +34,7 @@ jobs:
   scan:
     name: Secret and workflow scan
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -54,16 +55,19 @@ jobs:
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           python3.12 -I scripts/offline_checks.py "$RUNNER_TEMP/scanners"
 
-  tests:
-    name: Tests on Python ${{ matrix.python }}
+  # The parts run side by side. Two jobs after them keep the names of the checks.
+  python-parts:
+    name: Python ${{ matrix.python }}, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.13", "3.14", "3.15"]
+        part: [1, 2]
     env:
       PYTHON: ${{ matrix.python }}
+      PART: ${{ matrix.part }}
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -71,19 +75,27 @@ jobs:
           git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Run the test suite and benchmark
+      - name: Run one part of the test suite
         run: |
           "$(ls -d "$RUNNER_TOOL_CACHE/Python/$PYTHON".*/x64/bin/python3)" -m venv .venv
           source .venv/bin/activate
           python -c 'import os, sys; assert "%d.%d" % sys.version_info[:2] == os.environ["PYTHON"]; print(sys.version)'
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-          ls tests/test_*.py | xargs -P 2 -I {} bash -c 'out="$RUNNER_TEMP/$(basename "$1").txt"; python -m unittest -v "$1" > "$out" 2>&1; code=$?; echo "$1"; if [ "$code" = 0 ]; then tail -n 4 "$out"; else cat "$out"; fi; exit "$code"' _ {}
-          python -m tests.benchmark
+          python scripts/run_tests.py --part "$PART/2"
+      - name: Run the benchmark
+        if: matrix.part == 1
+        run: .venv/bin/python -m tests.benchmark
 
-  openssl:
-    name: Tests on Ubuntu 26.04 with OpenSSL 3.5
+  openssl-parts:
+    name: OpenSSL 3.5, part ${{ matrix.part }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env:
+      PART: ${{ matrix.part }}
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -91,19 +103,46 @@ jobs:
           git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Run the test suite with the system Python and OpenSSL
+      - name: Run one part of the test suite with the system Python and OpenSSL
         run: |
           /usr/bin/python3 -m venv .venv
           source .venv/bin/activate
           python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO >= (3, 5)'
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-          ls tests/test_*.py | xargs -P 2 -I {} bash -c 'out="$RUNNER_TEMP/$(basename "$1").txt"; python -m unittest -v "$1" > "$out" 2>&1; code=$?; echo "$1"; if [ "$code" = 0 ]; then tail -n 4 "$out"; else cat "$out"; fi; exit "$code"' _ {}
-          python -m tests.benchmark
+          python scripts/run_tests.py --part "$PART/2"
+      - name: Run the benchmark
+        if: matrix.part == 1
+        run: .venv/bin/python -m tests.benchmark
+
+  tests:
+    name: Tests on Python ${{ matrix.python }}
+    needs: python-parts
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - name: Fail unless every part has passed
+        if: needs.python-parts.result != 'success'
+        run: exit 1
+
+  openssl:
+    name: Tests on Ubuntu 26.04 with OpenSSL 3.5
+    needs: openssl-parts
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fail unless every part has passed
+        if: needs.openssl-parts.result != 'success'
+        run: exit 1
 
   package:
     name: Reproducible build, README and installer
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -201,7 +240,7 @@ jobs:
   upgrade:
     name: Upgrade and downgrade with old records
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -224,7 +263,7 @@ jobs:
   advisories:
     name: Known advisories for pinned tools
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |

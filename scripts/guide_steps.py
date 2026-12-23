@@ -16,7 +16,7 @@ REQUIRED = {
         "git pull",
         "python3 scripts/install.py --uninstall",
         "python3 scripts/install.py --offline wheels",
-        "python -m unittest discover -s tests",
+        "python scripts/run_tests.py",
     ),
 }
 
