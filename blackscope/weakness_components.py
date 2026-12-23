@@ -22,7 +22,9 @@ PART = re.compile(
 )
 END = re.compile(r"(?i)</script\s*+>")
 OTHER = re.compile(r"(?i)(?<![\w-])(?:src|type)\s*+=\s*+[\"']?([^\"'\s>]*+)")
-FRONT = re.compile(r"\s*+---[ \t]*+\r?\n(.*?)^---[ \t]*+$", re.S | re.M)
+FRONT = re.compile(
+    r"(?:\s++|<!--(?:(?!-->).)*+-->)*+---[ \t]*+\r?\n(.*?)^---[ \t]*+$", re.S | re.M
+)
 VUE = re.compile(
     r"[\s\"'/](?:v-html|(?::|v-bind:)(?:inner-?html|srcdoc)(?:\.prop)?)\s*+=\s*+"
     r"(?:\"([^\"]*+)\"|'([^']*+)'|([^\s\"'>]++))",

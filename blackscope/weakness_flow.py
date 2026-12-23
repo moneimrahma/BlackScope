@@ -22,6 +22,7 @@ from . import (
     weakness_units,
 )
 from .crypto_analysis import FAILED
+from .crypto_brief import shown
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import (
     ANY,
@@ -103,6 +104,7 @@ ASKED = {
     "unsafe-deserialization": "A value is loaded with a loader that can run code",
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
+MAX_NAMED = 5  # other places in the note of one question
 # The scan stops a detector after 60. What was found until then is kept. Reading the
 # units of all files is part of both.
 SECONDS = 54
@@ -597,15 +599,18 @@ class Flow:
                 (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
-            more = len({(e.path, e.line) for e in entries}) - 1
-            note = f"The same value gets into such a call at {more} other places."
-            if more == 1:
-                note = "The same value gets into such a call at one other place."
+            others = {(e.path, e.line) for e in entries} - {(first.path, first.line)}
+            note = "The same value gets into such a call at "
             if first.question in (UNPROVEN, CHANGED, ADMIN):
-                note = f"The same question stands at {more} other places."
-                if more == 1:
-                    note = "The same question stands at one other place."
-            kept.append(replace(first, note=note) if more else first)
+                note = "The same question stands at "
+            more = len(others)
+            note += "one other place" if more == 1 else f"{more} other places"
+            # The note also goes to coding assistants, so an unusual name is only counted.
+            named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
+            if named := named[:MAX_NAMED]:
+                note += f": {', '.join(named)}"
+                note += f" and {more - len(named)} more" if more > len(named) else ""
+            kept.append(replace(first, note=f"{note}.") if more else first)
         return kept
 
     @staticmethod
