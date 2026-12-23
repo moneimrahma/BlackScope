@@ -1,5 +1,5 @@
 00000000000000000000000000000001  code check of code_check
-Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file is not your code, such as packages and pictures.
+Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file was not read, for example packages or pictures.
 No problem was found that the code itself shows.
 BlackScope finds only a part of all weaknesses. It can miss, for example, a record
 that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy.

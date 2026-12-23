@@ -6,7 +6,7 @@ BlackScope wrote this text by set rules after reading the code once. It changed 
 tested nothing. A place is something that was seen in the code, not a proven weakness, and
 more places may exist.
 
-Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file is not your code, such as packages and pictures.
+Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file was not read, for example packages or pictures.
 - Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
 
 YOUR TASK

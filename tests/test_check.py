@@ -378,7 +378,7 @@ class Reading(Checked):
             self.write(f"picture{number}.png", "x")
         self.write("a.fictional", "found xss\n")
         text = self.show(self.scan())
-        line = "Examined all 2 files of code and settings. 30 other files are not your code"
+        line = "Examined all 2 files of code and settings. 30 other files were not read"
         self.assertIn(line, text)
 
     def test_the_plan_names_the_version_of_every_package(self):

@@ -298,6 +298,9 @@ class Moves(Loop):
         shown = " ".join(self.show(report).split())
         self.assertIn("Last time at a.fictional:1.", shown)
         self.assertIn(check_again.SAME_ID, shown)
+        self.assertIn("Next step:", shown)
+        self.assertNotIn(check_compared.STUCK[0], shown)
+        self.assertIn(check_compared.STUCK[0], self.show(self.again()))
 
     def test_several_changed_places_side_by_side_are_called_unclear(self):
         self.write("a.fictional", "found xss A\n" + FILLER)

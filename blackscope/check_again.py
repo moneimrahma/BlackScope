@@ -766,6 +766,10 @@ def compare(before, now, earlier):
         entry.get("seen", name) != name for entry in groups[OPEN]
     )
     result["nothing_moved"] &= not groups[GONE]
+    # It may be a new one, which nobody has worked on yet.
+    result["nothing_moved"] &= not any(
+        note["text"] == SAME_ID for entry in groups[STILL] for note in entry["notes"]
+    )
     changed = held.get("code_changed", False) or before.files != now.files
     result["code_changed"] = changed
     return result, {"kept": kept, "seen": origins}
