@@ -142,8 +142,8 @@ PERMITTED = (
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 ADMIN = (
-    "Only administrators seem to get here. May each of them reach every address, file or "
-    "command of this server?"
+    "The scan saw a check of a role on the way here. Whom does it let in, and may each of "
+    "them reach every address, file or command of this server?"
 )
 # What is often made for administrators on purpose, such as the address of a server.
 ADMIN_MAY = frozenset(("ssrf", "path-traversal", "code-injection"))
@@ -643,7 +643,7 @@ class Flow:
     @staticmethod
     def grouped(found):
         """One question for each stored value, check or library that is not known, one
-        for all that only administrators reach and one for all that the time ended for."""
+        for all behind a check of a role and one for all that the time ended for."""
         kept, same, late = [], defaultdict(list), []
         for one in found:
             key = one.rule, one.subject, one.question
