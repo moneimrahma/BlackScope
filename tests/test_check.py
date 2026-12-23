@@ -290,6 +290,28 @@ class Reading(Checked):
         )
         self.assertNotIn("rated moderate", shown)
 
+    def test_a_version_for_developers_does_not_stand_for_the_app(self):
+        def connect(project):
+            for line, facts in (
+                (1, ("advisory-critical", "development-only")),
+                (2, ("advisory-high",)),
+            ):
+                yield Weakness(
+                    "known-vulnerable-dependency",
+                    "package-lock.json",
+                    line,
+                    "found",
+                    f"This version has a published advisory, {facts[0]}",
+                    subject=f"package-a {line}.0",
+                    facts=facts,
+                )
+
+        self.write("a.fictional", "x")
+        self.detect(Lines(connect=connect))
+        shown = self.show(self.scan())
+        self.assertIn("1. MEDIUM  Update a package with a published advisory", shown)
+        self.assertIn("This version has a published advisory, advisory-high", shown)
+
     def test_results_in_test_code_are_apart(self):
         self.write("tests/a.fictional", "found sql-injection\n")
         report = self.scan()

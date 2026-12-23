@@ -145,15 +145,18 @@ PASSED = {
         r"(?:\"[^\"]*\"|'[^']*'|[^\s\"']+)"
     ),
 }
+# Not an address inside another one, as in https://shop.example/a?next=https://b.example
+START = r"(?:(?<![^\s\"'])|(?<=--url=))"
 ASKED = re.compile(
-    r"(?i)(https?)://(?:[^\s/@\"']*@)?(\[[^\]\s]*\]|[^\s\"'/:?#\\]+)(?::([^\s\"'/?#\\]+))?"
+    START
+    + r"(?i:(https?)://)(?:[^\s/@\"']*@)?(\[[^\]\s]*\]|[^\s\"'/:?#\\]+)(?::([^\s\"'/?#\\]+))?"
 )
 # curl can be told where a name leads: --resolve name:port:address
 LED = re.compile(
     r"\s--(?:resolve|connect-to)[\s=]+[\"']?\+?([^\s\"':]*):([^\s\"':]*):" + LOCAL
 )
 # Only an address that is written out shows that the call leaves the machine.
-AWAY = re.compile(r"https://[\w-]+(?:\.[\w-]+)+(?=[:/?\s\"']|\Z)")
+AWAY = re.compile(START + r"https://[\w-]+(?:\.[\w-]+)+(?=[:/?\s\"']|\Z)")
 SHELL = re.compile(r"\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?=\s|\Z)")
 
 

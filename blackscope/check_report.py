@@ -287,7 +287,9 @@ def _packages(causes):
         if level not in together:
             together[level] = []
             result.append((None, together[level]))
-        together[level].append((step, sorted(held, key=_rated)))
+        # What the app itself uses comes before what only developers use.
+        held = sorted(held, key=lambda i: (SEVERITIES.index(i["severity"]), _rated(i)))
+        together[level].append((step, held))
     return [(s, held) if s else _joined(held) for s, held in result]
 
 
