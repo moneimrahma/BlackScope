@@ -5,7 +5,7 @@ import re
 import sys
 from hashlib import file_digest
 
-from . import crypto_store, findings_store, stopping, workflow
+from . import crypto_store, findings_store, stopping, system, workflow
 from .assessment import demo, synthetic
 from .guidance import recorded
 from .policy import Denied, digest, exact, now, require, timestamp
@@ -253,11 +253,11 @@ def delete(
         WRITTEN.update((key, name) for name in (RETIRED, *summary["files"]))
         try:
             os.close(marker)
-            os.fsync(fd)
+            system.flush(fd)
             for name in summary["files"]:
                 require(_identity(fd, name) == identities[name])
                 os.unlink(name, dir_fd=fd)
-            os.fsync(fd)
+            system.flush(fd)
             require(os.listdir(fd) == [RETIRED])
         except (Denied, OSError, KeyboardInterrupt) as error:
             raise Denied(

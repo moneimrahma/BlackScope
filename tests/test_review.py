@@ -423,7 +423,10 @@ class Review(unittest.TestCase):
             "protocol": "TLSv1.3",
             "certificate_expires": policy.stamp(self.at + timedelta(days=30)),
         }
-        with patch("blackscope.workflow.collect", return_value=(controls, transport)):
+        with (
+            patch("blackscope.system.complete", return_value=True),
+            patch("blackscope.workflow.collect", return_value=(controls, transport)),
+        ):
             workflow.collect_once(key, confirmed=True)
         folder, _, result = workflow.review(key)
         self.assertIn("within 30 days", result["expiry_review"])

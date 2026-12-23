@@ -2,7 +2,6 @@
 
 import contextlib
 import gc
-import resource
 import signal
 import threading
 import time
@@ -14,6 +13,7 @@ from . import (
     crypto_python,
     crypto_settings,
     stopping,
+    system,
 )
 from .crypto_analysis import COMPLEX, FAILED, MAX_SOURCE, NESTED, Analysis
 
@@ -57,15 +57,6 @@ def raw(path, analyzer):
     return analyzer is crypto_settings
 
 
-def _memory():
-    """The private memory of this process in bytes, or 0 if it is not known."""
-    try:
-        with open("/proc/self/statm", "rb") as stream:
-            return int(stream.read().split()[5]) * resource.getpagesize()
-    except Exception:
-        return 0
-
-
 def _bounded(work, used, seconds=None):
     """Do the work, but raise TooMuch in it once it took more than one file may.
 
@@ -83,7 +74,9 @@ def _bounded(work, used, seconds=None):
 
     def look(*_):
         if running and (
-            time.process_time() - start > seconds or used and _memory() > used + MEMORY
+            time.process_time() - start > seconds
+            or used
+            and system.memory() > used + MEMORY
         ):
             raise TooMuch
 
@@ -108,7 +101,7 @@ def _bounded(work, used, seconds=None):
 
 def guarded(work, seconds=None):
     """Return (result, problem). Whatever goes wrong in the work ends here."""
-    used = _memory()
+    used = system.memory()
     collecting = gc.isenabled()
     gc.disable()  # It takes half of the time, and one file makes little to collect.
     try:
@@ -122,7 +115,7 @@ def guarded(work, seconds=None):
     finally:
         if collecting:
             gc.enable()
-        if used and _memory() > used + MEMORY // 4:
+        if used and system.memory() > used + MEMORY // 4:
             gc.collect()  # Or what such files leave behind would add up.
     return None, problem
 

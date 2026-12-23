@@ -17,6 +17,7 @@ from unittest.mock import patch
 from blackscope import cli, local_chat, policy, workflow
 from blackscope.interpretation import project
 from blackscope.policy import Denied
+from tests.systems import linux
 
 
 def completion(content='{"rule":"hsts","choice":"condition"}'):
@@ -59,6 +60,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+@linux
 class LocalChat(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))

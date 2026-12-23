@@ -191,9 +191,17 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Systems
 
-- Linux on x86-64 only. ARM and WSL are untested, and the installer refuses ARM.
+- `rehearse` and `collect` work only on Linux with x86-64. Everything else also works on Linux
+  with ARM and on macOS with Apple silicon. Intel Macs are refused, and WSL is untested.
   [What was tested](install.md#what-was-tested) lists the systems and Python versions.
-  Shared accounts and shared homes are not supported.
+- On macOS, the limit of 4 GiB of memory for git is weaker while it copies a repository. The
+  system refuses such limits, so BlackScope looks several times a second and ends git when it
+  is above. For a moment git can take more. The limits for time, output and file size are the
+  same as on Linux.
+- On macOS, the scan uses at most two processes unless you set `--jobs`, because it does not
+  know how much memory is free.
+- On macOS, `explain` cannot connect to a local model. It refuses and sends nothing.
+- Shared accounts and shared homes are not supported.
 
 ## What the tests do not show
 

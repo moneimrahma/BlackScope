@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from blackscope import status
+from tests.systems import complete
 from tests.test_findings import EXAMPLES
 from tests.test_recovery import CRASH, FLAGS, Store
 
@@ -18,7 +19,7 @@ START = """
 import os, signal, sys, threading, time
 from pathlib import Path
 from unittest.mock import patch
-from blackscope import cli, workflow
+from blackscope import cli, system, workflow
 from tests.crash import lose
 key = sys.argv[1]
 note = lambda name: Path.home().joinpath(name).touch()
@@ -113,6 +114,7 @@ class Lost(Store):
                 self.settle(key)
             self.assertEqual(outcomes, {False, True}, files)
 
+    @complete
     def test_rehearsal_starts_nothing_more(self):
         for stop in (2, 9, 14, 17, 26, 40):
             with self.subTest(stop=stop):
@@ -138,6 +140,7 @@ class Lost(Store):
         self.assertEqual("already complete" in done.stderr, bool(done.stdout))
         return {p.name for p in Path.home().iterdir()}
 
+    @complete
     def test_a_permitted_request_is_never_opened_or_continued(self):
         """The real collector, connected to the fictional application only."""
         script = """
@@ -190,6 +193,7 @@ def collect(record, current):
     threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGTERM)).start()
     time.sleep(60)
 
+system.complete = lambda: True
 with patch.object(workflow, "collect", collect):
     sys.exit(cli.main(["collect", key, "--confirm-https"]))
 """

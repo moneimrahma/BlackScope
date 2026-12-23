@@ -5,6 +5,7 @@ BlackScope writes the files itself. So attributes, filters, hooks, submodules, l
 settings in the repository are data that nothing acts on.
 """
 
+import errno
 import os
 import re
 import shutil
@@ -335,6 +336,13 @@ def _usable(path):
     )
 
 
+# Two names that are one here, a name in letters this disk does not take, or a long path.
+REFUSED = {
+    *(errno.EEXIST, errno.ENOTDIR, errno.EISDIR),
+    *(errno.EILSEQ, errno.ENAMETOOLONG),
+}
+
+
 class _LeftOut:
     def __init__(self):
         self.counts, self.entries, self.not_listed = Counter(), [], 0
@@ -355,10 +363,22 @@ class _LeftOut:
         }
 
 
-def _write(folder, path, content):
-    """Create one ordinary file. No link is ever created here, so none can be followed."""
+def _write(folder, path, content, seen):
+    """Create one ordinary file. No link is ever created here, so none can be followed.
+
+    seen: the folders so far, and which one each name of the disk stands for. On macOS a
+    name in other letters can be the same folder. Code would then lie in node_modules,
+    for example, and be left out of the scan."""
     target = os.path.join(os.fsencode(folder), path)
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+    above = b""
+    for part in path.split(b"/")[:-1]:
+        above = os.path.join(above, part)
+        if above not in seen:
+            info = os.lstat(os.path.join(os.fsencode(folder), above))
+            if seen.setdefault((info.st_dev, info.st_ino), above) != above:
+                raise FileExistsError(errno.EEXIST, "Two names of one folder")
+            seen[above] = above
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     with os.fdopen(os.open(target, flags, 0o600), "wb") as stream:
         stream.write(content)
@@ -407,6 +427,7 @@ def _unpack(git, address, commit, folder):
     total = sum(sizes[name] for name, _ in kept)
     require(total <= UNPACKED, "The repository is too big")
     _room(folder, total + BLOCK * len(kept))
+    seen = {}
     with closing(git.contents([name for name, _ in kept], sizes)) as contents:
         for (_, path), content in zip(kept, contents, strict=True):
             stopping.check()
@@ -416,8 +437,10 @@ def _unpack(git, address, commit, folder):
             # Folders and small files take more room than their content.
             _room(folder)
             try:
-                _write(folder, path, content)
-            except (FileExistsError, NotADirectoryError, IsADirectoryError):
+                _write(folder, path, content, seen)
+            except OSError as error:
+                if error.errno not in REFUSED:
+                    raise
                 left.add(path, UNUSABLE)
     return left.result()
 

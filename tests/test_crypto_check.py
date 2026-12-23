@@ -20,6 +20,7 @@ from blackscope import (
     crypto_scan,
     crypto_store,
     crypto_walk,
+    system,
 )
 from blackscope.crypto_analysis import Analysis, Hint, Use
 
@@ -42,17 +43,34 @@ class Code(unittest.TestCase):
         path.write_bytes(text if isinstance(text, bytes) else text.encode())
         return path
 
-    def call(self, *args, code=0):
+    def run_command(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            actual = cli.main(list(map(str, args)))
-        self.assertEqual(actual, code, err.getvalue())
+            code = cli.main(list(map(str, args)))
         self.errors = err.getvalue()
-        return out.getvalue()
+        return code, out.getvalue()
+
+    def call(self, *args, code=0):
+        actual, text = self.run_command(*args)
+        self.assertEqual(actual, code, self.errors)
+        return text
+
+    def report(self, *args):
+        """The report of a finished check. The code is 1 only if there were files to read
+        and not one was read."""
+        ended, text = self.run_command(*args, "--confirm-permission", "--json")
+        self.assertIn(ended, (0, 1), self.errors)
+        report = json.loads(text)
+        files, counts = report["summary"]["files"], report["skipped"]["counts"]
+        code = {"binary", "generated", "minified", "symbolic-link"}
+        known = crypto_walk.ON_PURPOSE - code
+        own = files["found"] - sum(counts.get(name, 0) for name in known)
+        read = files["examined"] + files["partly_examined"]
+        self.assertEqual(ended, int(own > 0 and not read), self.errors)
+        return report
 
     def scan(self, *args, command=("crypto", "scan")):
-        text = self.call(*command, self.code, "--confirm-permission", "--json", *args)
-        return json.loads(text)
+        return self.report(*command, self.code, *args)
 
     def places(self, report):
         return [(i["path"], i["line"], i["algorithm"]) for i in report["items"]]
@@ -449,7 +467,8 @@ class Walk(Code):
         ]
         for name in names:
             self.write(name, WEAK)
-        (self.code / os.fsdecode(b"bad\x80.py")).write_text(WEAK)
+        if not system.MAC:  # It takes no name that is not valid UTF-8.
+            (self.code / os.fsdecode(b"bad\x80.py")).write_text(WEAK)
         key = self.scan()["record_id"]
         text = self.call("crypto", "show", key)
         report = (self.root / key / crypto_store.TEXT).read_text()

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from blackscope import cli, policy, rehearsal, storage, workflow
+from tests.systems import complete
 
 
 class Retention(unittest.TestCase):
@@ -289,6 +290,7 @@ class Retention(unittest.TestCase):
         self.invoke("delete", live, *args, denied=True)
         self.assertTrue((folder / "attempt.json").exists())
 
+    @complete
     def test_lab_pair_and_replay(self):
         changes = rehearsal.run(approve_outline=True)
         first, second = changes["before"], changes["after"]

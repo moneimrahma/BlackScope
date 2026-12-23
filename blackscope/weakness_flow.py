@@ -16,6 +16,7 @@ from itertools import takewhile
 from . import (
     crypto_registry,
     stopping,
+    system,
     weakness_code,
     weakness_registry,
     weakness_templates,
@@ -420,7 +421,7 @@ class Flow:
         self.project = project
         self.rules = rules()
         self.start, self.limit = time.process_time(), SECONDS
-        self.used, self.looks, self.full_up = crypto_registry._memory(), 0, False
+        self.used, self.looks, self.full_up = system.memory(), 0, False
         self.files, self.linked, self.pages = {}, {}, {}
         for path, found in project.facts(NAME).items():
             if isinstance(found, weakness_templates.Page):
@@ -975,7 +976,7 @@ class Flow:
     def spent(self):
         """Whether time or memory is used up. What was found until then is kept."""
         self.looks += 1
-        if self.looks % 256 == 0 and crypto_registry._memory() > self.used + MEMORY:
+        if self.looks % 256 == 0 and system.memory() > self.used + MEMORY:
             self.full_up = True
         return self.full_up or self.elapsed() > self.limit
 

@@ -34,9 +34,10 @@ from blackscope import (
 )
 from blackscope.weakness import CHECK, Step, Weakness
 from blackscope.weakness_registry import DETECTORS
+from tests.systems import gone
 from tests.test_crypto_check import WEAK, Code
 from tests.test_dependencies import copy
-from tests.test_repository import ROOT, gone
+from tests.test_repository import ROOT
 
 
 class Lines:

@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import crypto_store, stopping, workflow
+from . import crypto_store, stopping, system, workflow
 from .guidance import recorded
 from .policy import Denied, digest, encode, now, require, timestamp
 from .reporting import markdown
@@ -431,7 +431,7 @@ def _remove(folder, chosen):
         WRITTEN.update((folder.name, name) for name in chosen.remove)
         for name in chosen.remove:
             os.unlink(name, dir_fd=fd)
-        os.fsync(fd)
+        system.flush(fd)
     finally:
         os.close(fd)
 

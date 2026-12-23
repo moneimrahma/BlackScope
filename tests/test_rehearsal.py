@@ -22,9 +22,11 @@ from blackscope import (
     storage,
     workflow,
 )
+from tests.systems import complete
 from tests.test_collection import IsolatedSocket, answer
 
 
+@complete
 class Exercise(unittest.TestCase):
     def setUp(self):
         home = self.enterContext(tempfile.TemporaryDirectory())

@@ -108,6 +108,7 @@ MODULES = {
         "retention",
         "reviewer",
         "status",
+        "system",
         "stopping",
         "storage",
         "weakness",

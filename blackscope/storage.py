@@ -6,7 +6,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import stopping
+from . import stopping, system
 from .policy import Denied, decode, encode, require
 
 LIMIT = 65536
@@ -128,13 +128,13 @@ def commit(folder, name, data, partial):
     with os.fdopen(fd, "wb") as stream:
         stream.write(data)
         stream.flush()
-        os.fsync(stream.fileno())
+        system.flush(stream.fileno())
     stopping.check()
     with writing(folder, name):
         os.rename(staged, folder / name)
     descriptor = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        os.fsync(descriptor)
+        system.flush(descriptor)
     finally:
         os.close(descriptor)
 
@@ -149,8 +149,8 @@ def save(path, value):
     ):
         stream.write(data)
         stream.flush()
-        os.fsync(stream.fileno())
+        system.flush(stream.fileno())
         stopping.check()
         with writing(path.parent, path.name):
             os.link(stream.name, path)
-        os.fsync(fd)
+        system.flush(fd)

@@ -100,6 +100,76 @@ jobs:
           python scripts/run_tests.py
           python -m tests.benchmark
 
+  arm:
+    name: Linux on ARM
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install and use the command as a person would
+        run: |
+          python="$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.12.*/arm64/bin/python3)"
+          echo "python=$python" >> "$GITHUB_ENV"
+          "$python" -I scripts/install.py
+          export PATH="$HOME/.local/bin:$PATH"
+          blackscope doctor
+          cp -r examples/code_check "$RUNNER_TEMP/shop"
+          cd "$RUNNER_TEMP/shop"
+          blackscope check . --confirm-permission
+          blackscope paste | grep "YOUR TASK"
+          blackscope again --confirm-permission | grep "0  gone"
+          if blackscope rehearse; then exit 1; else test "$?" = 2; fi
+      - name: Run the tests that apply and list the others
+        run: |
+          "$python" -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-build.txt
+          # The path of the temporary folder has a link in it on macOS.
+          mkdir -m 700 "$RUNNER_TEMP/tests"
+          TMPDIR="$(cd "$RUNNER_TEMP/tests" && pwd -P)"
+          export TMPDIR
+          python scripts/run_tests.py
+
+  macos:
+    name: macOS on Apple silicon
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Fetch public commit without credentials
+        run: |
+          git init -q
+          git fetch --depth 1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install and use the command as a person would
+        run: |
+          python="$(ls -d "$RUNNER_TOOL_CACHE"/Python/3.13.*/arm64/bin/python3)"
+          echo "python=$python" >> "$GITHUB_ENV"
+          "$python" -I scripts/install.py
+          export PATH="$HOME/.local/bin:$PATH"
+          blackscope doctor
+          cp -r examples/code_check "$RUNNER_TEMP/shop"
+          cd "$RUNNER_TEMP/shop"
+          blackscope check . --confirm-permission
+          blackscope paste | grep "YOUR TASK"
+          blackscope again --confirm-permission | grep "0  gone"
+          if blackscope rehearse; then exit 1; else test "$?" = 2; fi
+      - name: Run the tests that apply and list the others
+        run: |
+          "$python" -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-build.txt
+          # The path of the temporary folder has a link in it on macOS.
+          mkdir -m 700 "$RUNNER_TEMP/tests"
+          TMPDIR="$(cd "$RUNNER_TEMP/tests" && pwd -P)"
+          export TMPDIR
+          python scripts/run_tests.py
+
   package:
     name: Reproducible build, README and installer
     runs-on: ubuntu-24.04
