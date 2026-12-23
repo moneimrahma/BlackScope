@@ -13,9 +13,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from blackscope import programs, recovery, status
+from blackscope import programs, recovery, status, system
 from tests import test_repository
-from tests.test_repository import ADDRESS, ROOT, gone
+from tests.systems import gone
+from tests.test_repository import ADDRESS, ROOT
 
 CHECK = """
 import sys
@@ -148,12 +149,12 @@ class Watching(unittest.TestCase):
         self.assertEqual(out, b"done\n")
 
     def test_no_file_of_blackscope_stays_open_afterwards(self):
-        before = len(os.listdir("/proc/self/fd"))
+        before = len(os.listdir(system.OPEN))
         options = {"env": {}, "cwd": "/", "file_size": 1, "seconds": 20, "output": 9}
-        programs.run(["/bin/true"], **options)
+        programs.run(["/bin/sh", "-c", ":"], **options)
         with self.assertRaises(programs.Failed):
             programs.run([str(self.base / "missing")], **options)
-        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+        self.assertEqual(len(os.listdir(system.OPEN)), before)
 
     def test_only_unused_folders_of_this_account_are_named(self):
         def make(name, mode=0o700):

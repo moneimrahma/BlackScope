@@ -11,9 +11,15 @@ commit of each result.
   your coding assistant to fix everything the last check found, and nothing else.
 - `blackscope again` checks the same project once more and compares: what is new, still there, gone,
   or could not be compared. Gone means only that the scan no longer sees it.
+- BlackScope runs on Linux with ARM and on macOS with Apple silicon, there with Python 3.13 or
+  newer. Only `rehearse` and `collect` still need Linux with x86-64. What is
+  [weaker on macOS](docs/limitations.md#systems) is listed.
 
 **Changed**
 
+- `check`, `again` and `crypto scan` exit with 1 if there are files of code or settings but not one
+  was read. Before, they exited with 0.
+- `doctor` checks only what the system can do, and names the rest in one sentence.
 - `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
   weakening tests and made-up repairs. Before, it asked to stop after each step.
 - The documents are shorter: ten pages in `docs` instead of 23. Figures and known gaps are kept.

@@ -19,6 +19,7 @@ from . import (
     recovery,
     repository,
     stopping,
+    system,
     workers,
     workflow,
 )
@@ -110,7 +111,8 @@ def register_paste(commands):
         "print only the text that tells a coding assistant to fix everything",
         "blackscope paste",
         "It is the text of the last check of the folder you are in. To copy it, add "
-        "| wl-copy or | xclip -selection clipboard, or | clip.exe on Windows. "
+        "| wl-copy or | xclip -selection clipboard, | pbcopy on macOS or | clip.exe on "
+        "Windows. "
         "Nothing is sent anywhere.",
     )
     command.add_argument(
@@ -310,7 +312,7 @@ def _still_used(key):
 
 
 def run_again(args):
-    run(args, _earlier(args))
+    return run(args, _earlier(args))
 
 
 def run_paste(args):
@@ -378,6 +380,7 @@ def run(args, earlier=None):
         copied=address is not None,
     )
     deliver(args, report)
+    return check_report.nothing_read(report)
 
 
 def _files(report):
@@ -395,6 +398,8 @@ def _files(report):
 def _copy():
     """How to put text on the clipboard of this computer, for a person at a terminal."""
     if console.terminal(sys.stdout):
+        if system.MAC:
+            return " | pbcopy"
         for program, sign, pipe in COPY:
             if os.environ.get(sign) and shutil.which(program):
                 return pipe

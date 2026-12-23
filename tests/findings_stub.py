@@ -125,7 +125,7 @@ def main():
     if command == "import":
         text = Path(rest[1]).read_text()
         if "LAUNCH" in text:
-            subprocess.run(["/bin/true"], check=True)
+            subprocess.run(["/bin/sh", "-c", ":"], check=True)
         if "SPILL" in text:
             (base / "debug.log").write_text("spilled beside")
             Path("../../stray.txt").write_text("spilled above")

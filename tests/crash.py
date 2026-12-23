@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from blackscope import cli, policy, workflow
+from blackscope import cli, policy, system, workflow
 
 WRITES = {"os.mkdir", "os.link", "os.remove", "os.rename", "os.rmdir"}
 FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT
@@ -101,6 +101,7 @@ def main(stop, *command):
     os.fsync = counted_fsync
     cli.console.result = counted_result
     workflow.collect = fake_collect
+    system.complete = lambda: True  # The fake needs nothing of the system.
     tempfile.gettempdir()
     sys.addaudithook(watch)
     code = cli.main(list(command))

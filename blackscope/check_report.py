@@ -9,7 +9,7 @@ import os
 import textwrap
 from collections import Counter
 
-from . import check_compared, crypto_report, weakness_recommend
+from . import check_compared, console, crypto_report, weakness_recommend
 from .crypto_analysis import UNSUPPORTED
 from .crypto_catalog import CLASSES, OUTDATED, PURPOSES, UNKNOWN, VULNERABLE
 from .crypto_recommend import recommend
@@ -318,12 +318,34 @@ def _count(levels):
     return ", ".join(parts)
 
 
+# Left out on purpose, but if nothing else was read, code may be in them.
+MAYBE_CODE = {"binary", "generated", "minified", "symbolic-link"}
+
+
+def nothing_read(report):
+    """1 as exit code, with a message, if there was code but none of it was read."""
+    files, counts = report["summary"]["files"], report["skipped"]["counts"]
+    left = sum(n for name, n in counts.items() if name in ON_PURPOSE - MAYBE_CODE)
+    if files["examined"] or files["partly_examined"] or files["found"] == left:
+        return 0
+    console.message(
+        "Failed: not one file of code or settings was read, so this check says "
+        "nothing about your code. The report names the reasons.",
+        "red",
+    )
+    return 1
+
+
 def coverage(report):
     files, counts = report["summary"]["files"], report["skipped"]["counts"]
     left = sum(count for name, count in counts.items() if name in ON_PURPOSE)
     partly, own = files["partly_examined"], files["found"] - left
     if not own:
         text = "No file of code or settings was found"
+        named = [REASON_TEXT[name] for name in sorted(MAYBE_CODE) if counts.get(name)]
+        if named:
+            text = f"No file of code or settings was read. Left out: {', '.join(named)}"
+            left -= sum(counts.get(name, 0) for name in MAYBE_CODE)
     elif files["examined"] == own:
         every = "the only file" if own == 1 else f"all {own} files"
         text = f"Examined {every} of code and settings"

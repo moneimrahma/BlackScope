@@ -287,7 +287,7 @@ COMMANDS = {
         run_rehearse,
         "review a fictional application twice, start to finish",
         "blackscope rehearse",
-        "Runs two isolated synthetic HTTPS reviews on this computer and prints their comparison as JSON.",
+        "Works on Linux with x86-64 only. Runs two isolated synthetic HTTPS reviews on this computer and prints their comparison as JSON.",
     ),
     "init": (
         run_init,
@@ -311,7 +311,7 @@ COMMANDS = {
         run_collect,
         "make the one permitted HTTPS request",
         "blackscope collect ID --confirm-https",
-        "Contacts a real host. The attempt is used up before the request, even if it fails, and is never repeated.",
+        "Works on Linux with x86-64 only. Contacts a real host. The attempt is used up before the request, even if it fails, and is never repeated.",
     ),
     "review": (
         run_review,

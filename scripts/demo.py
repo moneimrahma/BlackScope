@@ -7,6 +7,7 @@ private records in ~/.blackscope. Nothing is deleted or sent.
 """
 
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -184,6 +185,12 @@ def findings(demo, inputs):
 
 def main():
     started = time.monotonic()
+    if (sys.platform, os.uname().machine) != ("linux", "x86_64"):
+        raise Stopped(
+            "The demonstration works only on Linux with x86-64, because it runs "
+            "rehearse. Here you can check fictional code instead: "
+            "blackscope check examples/code_check --confirm-permission"
+        )
     demo = Demo(locate())
     print("BlackScope demonstration. Fictional data only, no network.")
     print("Results are kept as private records in ~/.blackscope.\n")

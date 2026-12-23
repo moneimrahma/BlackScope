@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -15,6 +16,13 @@ SLOW = (
     "recovery", "combined", "stopping", "findings", "crypto_python", "ownership",
     "crypto_check", "findings_correctness", "crypto_java", "weakness_settings",
 )  # fmt: skip
+
+# The first line of a description may stand between the name and the result.
+SKIPPED = re.compile(
+    r"^ *test_\w+ \((?:tests\.)?([\w.]+)\)(?:(?! \.\.\. ).)*"
+    r"(?:\n(?! *test_\w+ \().*)? \.\.\. skipped (['\"])(.*)\2$",
+    re.M,
+)
 
 
 def modules():
@@ -48,7 +56,7 @@ def run(module):
 
 
 def main():
-    total, failed, names = 0, [], modules()
+    total, failed, names, reasons = 0, [], modules(), {}
     # Some tests limit the time of the processor, and two cores are often two halves of one.
     with ThreadPoolExecutor(max(2, (os.cpu_count() or 2) // 2)) as pool:
         for module, tests, took, text in pool.map(run, names):
@@ -57,8 +65,13 @@ def main():
                 print(text, flush=True)
                 continue
             skipped = re.findall(r"(?m)^OK (\(.*\))$", text)
+            for test, _, reason in SKIPPED.findall(text):
+                reasons.setdefault(reason, []).append(test)
             print(f"{took:6.1f} s {tests:4} tests {module}", *skipped, flush=True)
             total += tests
+    for reason, tests in reasons.items():
+        print(f"\nSkipped here, because {reason}:")
+        print(*(f"  {test} ({n})" for test, n in Counter(tests).items()), sep="\n")
     print(f"Ran {total} tests in {len(names) - len(failed)} of {len(names)} modules")
     if failed or not names:
         raise SystemExit("Failed: " + (", ".join(failed) or "no test was found"))

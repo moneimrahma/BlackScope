@@ -22,6 +22,7 @@ MISSING = object()
 
 STATUS = "blackscope status"
 DOCTOR = "blackscope doctor"
+OWN = "To check your own code: blackscope check DIRECTORY --confirm-permission"
 GRANT_FILE = "Correct the private authorization file to match the owner's written permission. Never widen or extend it yourself."
 NEW_GRANT = "Stop. Ask the owner for new written permission. Never extend the old one."
 KEEP = "Keep the record unchanged and private. Check it with: blackscope status {id}"
@@ -457,8 +458,12 @@ REASONS = {
         KEEP,
     ),
     "Lab requires Linux x86-64 with seccomp": (
-        "The rehearsal needs isolation that this computer does not offer.",
-        DOCTOR,
+        "rehearse and collect work only on Linux with x86-64.",
+        OWN,
+    ),
+    "Collect requires Linux x86-64": (
+        "rehearse and collect work only on Linux with x86-64.",
+        OWN,
     ),
     "Lab unavailable or failed; no fallback": (
         "The fictional application could not be started or did not answer.",

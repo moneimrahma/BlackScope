@@ -24,6 +24,7 @@ from blackscope import (
     dependency_advisories,
     dependency_check,
     repository,
+    system,
     weakness_brief,
     weakness_registry,
     weakness_scan,
@@ -117,8 +118,7 @@ class Loop(Checked):
         self.detect(Places())
 
     def again(self, *args):
-        text = self.call("again", *args, "--confirm-permission", "--json")
-        return json.loads(text)
+        return self.report("again", *args)
 
     def counts(self, report):
         """(new, still there, not compared, gone)"""
@@ -940,7 +940,10 @@ class Commands(Loop):
             patch.object(check.shutil, "which", lambda name: f"/usr/bin/{name}"),
             patch.dict(os.environ, DISPLAY=":0", WAYLAND_DISPLAY=""),
         ):
-            self.assertEqual(check._copy(), " | xclip -selection clipboard")
+            with patch.object(system, "MAC", False):
+                self.assertEqual(check._copy(), " | xclip -selection clipboard")
+            with patch.object(system, "MAC", True):
+                self.assertEqual(check._copy(), " | pbcopy")
 
 
 class Text(Loop):
