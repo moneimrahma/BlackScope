@@ -22,6 +22,7 @@ from . import (
     weakness_units,
 )
 from .crypto_analysis import FAILED
+from .crypto_brief import shown
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_rules import (
     ANY,
@@ -597,10 +598,13 @@ class Flow:
             if first.question in (UNPROVEN, CHANGED, ADMIN):
                 note = "The same question stands at "
             more = len(others)
-            note += "one other place: " if more == 1 else f"{more} other places: "
-            note += ", ".join(f"{p}:{n}" for p, n in sorted(others)[:MAX_NAMED])
-            note += f" and {more - MAX_NAMED} more." if more > MAX_NAMED else "."
-            kept.append(replace(first, note=note) if more else first)
+            note += "one other place" if more == 1 else f"{more} other places"
+            # The note also goes to coding assistants, so an unusual name is only counted.
+            named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
+            if named := named[:MAX_NAMED]:
+                note += f": {', '.join(named)}"
+                note += f" and {more - len(named)} more" if more > len(named) else ""
+            kept.append(replace(first, note=f"{note}.") if more else first)
         return kept
 
     @staticmethod
