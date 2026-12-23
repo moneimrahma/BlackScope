@@ -34,6 +34,7 @@ UNLIMITED = "An upload has no size limit"
 KEEPS_QUESTION = (
     "Can a visitor open this file in a browser, and which endings are allowed?"
 )
+LATE = "The size of an upload is checked only after all of it was received"
 LIMIT_QUESTION = "Does something in front of the app limit the size of this upload?"
 NAMES = frozenset(
     ("name", "filename", "originalname", "originalFilename", "newFilename")
@@ -227,7 +228,9 @@ class Uploads:
                 434,
                 not limited,
             )
-        elif not limited and not self.sized_later(call):
+        elif not limited and self.sized_later(call):
+            self.add(call, CHECK, LATE, LIMIT_QUESTION, "multer.limits", context, 400)
+        elif not limited:
             self.unlimited(call, "multer", context)
 
     def sized_later(self, call):

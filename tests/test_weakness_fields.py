@@ -3182,7 +3182,13 @@ class Certain(Case):
         pipe = (
             "new ParseFilePipeBuilder().addMaxSizeValidator({ maxSize: 5000 }).build()"
         )
-        self.found({}, "app.ts", text.replace("PIPE", pipe))
+        # By then the whole file is in memory, so it stays a question.
+        self.found({}, "app.ts", text.replace("PIPE", pipe), (UPLOAD, "check", 7))
+        limited = text.replace(
+            "memoryStorage() }", "memoryStorage(), limits: { fileSize: 5000 } }"
+        )
+        self.assertNotEqual(limited, text)
+        self.found({}, "app.ts", limited.replace("PIPE", pipe))
         self.found({}, "app.ts", text.replace("PIPE", '"photo"'), (UPLOAD, "found", 7))
 
 
