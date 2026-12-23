@@ -1021,6 +1021,29 @@ def named(item):
     return tokens(function.name.rpartition(".")[2]) if function else set()
 
 
+ADMINS = frozenset(
+    "admin admins administrator administrators superuser superadmin".split()
+)
+
+
+def for_admins(world):
+    """Functions that only routes with a check for administrators lead to."""
+    found = {}
+    for route in go_routes.routes(world):
+        *front, handler = route.layers or ["?"]
+        if isinstance(handler, str) or not isinstance(handler[0], Func):
+            continue
+        passed = [*go_routes.chain(route)[0], *front]
+        said = {word for item in passed for word in named(item)}
+        for item in passed:
+            for arg in () if isinstance(item, str) else getattr(item, "args", ()):
+                if isinstance(arg, go.Text):
+                    said |= tokens(arg.value or "")
+        only = bool(said & ADMINS or any(ADMINS & {*words(w)} for w in said))
+        found[handler[0]] = found.get(handler[0], True) and only
+    return {function for function, only in found.items() if only}
+
+
 def refuses_others(handler):
     """GET if a handler begins with a refusal of every other method."""
     node = handler[0].node if isinstance(handler[0], Func) else handler[0]

@@ -6,6 +6,7 @@ by weakness_flow with the rules in go_rules.
 """
 
 import re
+from dataclasses import replace
 
 from . import (
     access,
@@ -18,7 +19,7 @@ from . import (
 )
 from . import go_syntax as go
 from .go_routes import children, flat, walk
-from .go_types import Func, settings, strip
+from .go_types import Func, above, settings, strip
 from .weakness import CHECK, FOUND, Step, Weakness
 
 NAME = "go"
@@ -48,7 +49,14 @@ def connect(project):
     if linked is None:
         return
     yield from routes(linked.world)
-    yield from Places(linked.world).find()
+    if linked.doubts is None:
+        linked.doubts = go_doubts.Doubts(linked.world)
+    for one in Places(linked.world).find():
+        idle = [linked.doubts.idle(step) for step in one.steps]
+        if one.certainty == FOUND and any(idle):
+            question = next(filter(None, idle))
+            one = replace(one, certainty=CHECK, question=question)
+        yield one
     for path in sorted(linked.world.cut):
         project.partial(path, "too-complex")
 
@@ -133,6 +141,9 @@ RANDOM = re.compile(
 )
 SESSION = re.compile(r"(?i)sess|token|auth|jwt|sid$|login")
 STATES = re.compile(r"(?i)state|nonce|verifier")  # used once, and shown in the address
+CROSSED = "Do browsers send the cookie of the sign-in with requests from other sites?"
+STORES = ("github.com/gorilla/sessions", "github.com/gin-contrib/sessions")
+KEEPS_HOME = frozenset(("SameSiteLaxMode", "SameSiteStrictMode"))
 READABLE = "Scripts in the page can read the cookie of the sign-in"
 REFLECTED = "Every site may ask in the name of a visitor who is signed in"
 ANY_ORIGIN = "Pages of other sites can open this connection"
@@ -151,13 +162,16 @@ SHOWN = re.compile(
     r"(?:[/_.-]|$)"
 )
 TIMES = re.compile(r"time\.")
-STARTED = re.compile(r"math/rand\.(?!Rand\.)")  # with math/rand/v2
+STARTED = re.compile(r"math/rand\.(?!Rand\.)")
+# From this version on such a call has a random start unless rand.Seed sets one, and from
+# the other on rand.Seed does nothing.
+UNSEEDED, SEEDLESS = 22, 24
 LOOKS = frozenset(("VerifyConnection", "VerifyPeerCertificate"))
 SEEN = frozenset(("Certificates", "PeerCertificates", "ConnectionState"))
 MADE = "A predictable random number is made here"
 USED = "It becomes a secret value here"
 RELIED = "Does something rely on nobody being able to guess this?"
-GUESSED = "math/rand/v2 has a random start, but is not made for secrets. Does something rely on nobody being able to guess this?"
+GUESSED = "math/rand has a random start here, but is not made for secrets. Does something rely on nobody being able to guess this?"
 RANDOM_WHAT = "A secret value is made from math/rand, whose numbers can be worked out"
 
 
@@ -209,14 +223,59 @@ class Places:
     def __init__(self, world):
         self.world = world
         self.random = {}  # {function: line of the random number that it gives back}
-        self.second = {
-            source.path
-            for package in world.packages.values()
-            for source in package.sources
-            if any(path == "math/rand/v2" for _, path in source.file.imports)
-        }
+        self.second, self.crosses = self.starts(), self.crossing()
         self.started = set()  # places with numbers whose start nobody can work out
         self.found = []
+
+    def nodes(self):
+        for one in self.world.functions:
+            if one.path not in self.world.tests:
+                yield from walk(one.node.body or ())
+        for source in self.sources():
+            yield from walk(source.file.values)
+
+    def sources(self):
+        for package in self.world.packages.values():
+            for source in package.sources:
+                if source.path not in self.world.tests:
+                    yield source
+
+    def starts(self):
+        """Files in which the functions of math/rand begin at a random place."""
+        seeded = any(
+            isinstance(node, go.Call)
+            and isinstance(node.aim, tuple)
+            and node.aim[:1] == ("math/rand.Seed",)
+            for node in self.nodes()
+        )
+        least, goes = SEEDLESS if seeded else UNSEEDED, self.world.goes
+        return {
+            source.path
+            for source in self.sources()
+            if any(path == "math/rand/v2" for _, path in source.file.imports)
+            or next((goes[f] for f in above(source.path) if f in goes), 0) >= least
+        }
+
+    def crossing(self):
+        """Whether the app sets a cookie for its sign-in that other sites can use."""
+        found = any(
+            path.startswith(STORES)
+            for source in self.sources()
+            for _, path in source.file.imports
+        )
+        for node in self.nodes():
+            if getattr(node, "name", "") in KEEPS_HOME:
+                return False
+            if isinstance(node, go.Composite) and named(node.type) == "net/http.Cookie":
+                name = next(
+                    (v for k, v in node.rows if getattr(k, "name", "") == "Name"), None
+                )
+                found = found or bool(SESSION.search(go_access.written(name)))
+            elif isinstance(node, go.Call) and isinstance(node.aim, tuple):
+                if node.aim[:1] == ("github.com/gin-gonic/gin.Context.SetCookie",):
+                    name = go_access.written(node.args[0]) if node.args else ""
+                    found = found or bool(SESSION.search(name))
+        return found
 
     def find(self):
         functions = [f for f in self.world.functions if f.path not in self.world.tests]
@@ -475,6 +534,7 @@ class Places:
                 for name in ("AllowOriginFunc", "AllowOriginRequestFunc")
             ):
                 api, what = "cors.AllowOriginFunc", REFLECTED
+                question = None if self.crosses else CROSSED
             elif kind == "github.com/gorilla/websocket.Upgrader":
                 if agrees(rows.get("CheckOrigin")):
                     api, what = "websocket.Upgrader.CheckOrigin", ANY_ORIGIN
@@ -513,7 +573,7 @@ class Places:
                     api=api,
                     steps=(Step(place.path, node.line, what),),
                     question=question,
-                    cwe=352 if question else 942 if what == REFLECTED else 1004,
+                    cwe=942 if what == REFLECTED else 352 if question else 1004,
                     key=getattr(place, "name", ""),
                 )
             )
@@ -547,19 +607,19 @@ class Places:
         listed = any(
             isinstance(node, go.If) and go_doubts.within(node, line) for node in body
         )
+        question = "Can only sites that the app knows get here?" if listed else None
+        question = question or (None if self.crosses else CROSSED)
         if line and cookies:
             self.found.append(
                 Weakness(
                     "unsafe-cookie-or-cors",
                     function.path,
                     line,
-                    CHECK if listed else FOUND,
+                    CHECK if question else FOUND,
                     REFLECTED,
                     api="net/http.Header.Set",
                     steps=(Step(function.path, line, REFLECTED),),
-                    question="Can only sites that the app knows get here?"
-                    if listed
-                    else None,
+                    question=question,
                     cwe=942,
                     key=function.name,
                 )
