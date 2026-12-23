@@ -125,6 +125,8 @@ the assistant to ask you before it changes a protocol, stored data, keys or a de
 - Run your own tests after every step, and only then scan again. A result that is gone does
   not prove that the program still works. A change that breaks it can remove the result too.
 - Read what the assistant proposes before you accept it. BlackScope does not check it.
+- Only five briefs about cryptography were tried, on a fictional shop, and corrected afterwards. No founder has
+  tried them.
 - File names come from the scanned code, and somebody could write an instruction into a
   name. A brief marks names as data and leaves out unusual or very long ones. You find
   those by their ID in `crypto-report.json`. This lowers the risk. It cannot remove it.

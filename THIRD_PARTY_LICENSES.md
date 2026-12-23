@@ -48,12 +48,13 @@ components without reviewing their notices and obligations.
 - **Not used: [Semgrep CE 1.190.0](https://github.com/semgrep/semgrep/releases/tag/v1.190.0)**,
   [LGPL-2.1](https://github.com/semgrep/semgrep/blob/v1.190.0/LICENSE). It has 29 dependency declarations and can
   send metrics. It would first need reviewed local rules, metrics and version checks switched off, isolation and a
-  check of every dependency. Its registry rules and proprietary parts are not approved.
+  check of every dependency. Its registry rules and proprietary parts are not approved. Before passing it
+  on, review notices, corresponding source and relinking rights.
 - **Not used: [Trivy 0.77.0](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0)**,
   [Apache-2.0](https://github.com/aquasecurity/trivy/blob/v0.77.0/LICENSE). Skipping updates does not replace a
   verified, current offline database. Review its origin independently after an
-  [earlier compromise](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23). Nothing says
-  that this release is affected.
+  [earlier compromise](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23). We make no claim
+  whether this release is affected. When passing it on, keep the license and notices and mark changes.
 
 The [comparison](docs/measurements.md#compared-with-other-scanners) ran other scanners outside this repository. None of
 them, their rules or their test sets is included here.

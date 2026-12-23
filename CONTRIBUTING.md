@@ -76,7 +76,9 @@ python3.12 -I scripts/offline_checks.py "$tools"
 The helper checks the hashes of the archives and programs, copies only the committed files and runs each tool
 without a network. That is not a sandbox for files. It refuses links, submodules and settings that would switch
 Gitleaks rules off, and prints no findings, only whether there are any. A failure can be a finding **or** a
-problem of the machine, so look into it privately. It does not see history, uncommitted or ignored files.
+problem of the machine, so look into it privately. It does not see history, uncommitted or ignored files, and does not
+look up remote actions. zizmor reads only `.github/workflows/checks.yml`, so extend `scripts/offline_checks.py` if you
+add a workflow. A pass does not mean that everything was found.
 
 If it says that network namespaces are not allowed, an administrator must permit them. Ubuntu 24.04 blocks them
 by default. Never fall back to scanning with a network.

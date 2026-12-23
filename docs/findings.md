@@ -117,8 +117,8 @@ counts these as `unresolved rules` under "Ignored input". A result that names no
 **When two results are the same.** Without a stored file location, everything else in them must be equal,
 also fields that BlackScope does not store or know. If a result names a file or something else by its
 position in a list, what stands there is compared. A position that leads to nothing equals no other, so
-such a result is a new suspected item in every new file. If several rules share the rule ID, all of them are
-compared.
+such a result is a new suspected item in every new file, unless it also gives the name. If several rules share the
+rule ID and the result does not say which one it means, all of them are compared.
 
 Not compared, because they may change with every scan:
 

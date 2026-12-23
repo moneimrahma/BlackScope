@@ -81,7 +81,7 @@ blackscope explain "$id" --provider local --rule hsts --confirm-local
 ```
 
 - `--confirm-local` states that you have separate permission to send this. A `private` permission does not
-  include it, and BlackScope cannot check it.
+  include it, and BlackScope cannot check it. Token counts in an answer are unverified and are no bill.
 - The service listens at `~/.blackscope-inference/chat.sock` with the model name `local`. Folder and socket
   belong to you, with modes 0700 and 0600, and are not links. The owner of the other end must be you, which does
   not show what program it is.
@@ -92,8 +92,8 @@ blackscope explain "$id" --provider local --rule hsts --confirm-local
 
 The protocol is a strict part of the OpenAI format: one HTTP/1.1 POST to `/v1/chat/completions` with host
 `localhost`, at most 1024 bytes, temperature zero, 64 output tokens asked for, 10 seconds, no sign-in, redirect,
-second try, streaming or tool calls. The answer needs `200 OK`, `Connection: close`, JSON and a length, with at
-most 4096 bytes of headers and 8192 of body. Only `Date` and `Server` may appear besides:
+second try, streaming or tool calls. The answer needs `200 OK`, JSON and a length, with at most 4096 bytes of
+headers and 8192 of body. Only `Date`, `Server` and `Connection: close` may appear besides:
 
 ```json
 {
@@ -132,8 +132,8 @@ application with made-up DNS answers.
 
 The application runs in its own Python process with an empty environment. Before the first byte, it closes its
 certificate files, sets limits (128 MiB, 3 seconds of processor time, an alarm after 8 seconds, 16 open files, no
-file growth) and installs a Linux seccomp filter that allows only reading and writing open files, memory, clocks
-and exit. New sockets, opened files and new programs are denied, and it tests two of these itself. If something is
+file growth) and installs a Linux seccomp filter that allows little more than reading and writing open files, memory,
+clocks and exit. New sockets, opened files and new programs are denied, and it tests two of these itself. If something is
 missing or fails, the rehearsal stops. Never switch the filter off. The command line itself, the interpreter and
 `/usr/bin/openssl`, which makes the certificate, are **not** confined.
 

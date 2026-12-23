@@ -4,7 +4,7 @@
   real Python and JavaScript projects it reported 21.
 - **It does not beat Opengrep** on those 111: each reported 21, mostly different ones.
 - **"Fix" was right in 21 of 24 results** in the last round on real projects. The goal of 90 percent
-  was narrowly missed.
+  was narrowly missed. On 20 real web apps, with a stricter rule, only 11 of 22 were right.
 - **No person checked any of this.** The reader was the same AI model that wrote the scanner.
 
 | Part | Go to |
@@ -82,7 +82,8 @@ actionlint 1.7.12, hadolint 2.17.0, Trivy 0.77.0 and Checkov 3.4.15.
 BlackScope has three rows. **Everything** is the one to compare, because the other tools do not say
 how sure they are. It includes the questions. **Fix and followed input** adds to "Fix" the questions
 where input was followed in at least two steps. The comparison formed this group, the report does
-not mark it. **Fix** is that part of the report alone.
+not mark it. **Fix** is that part of the report alone. Opengrep is also shown with the GitLab rules alone and
+with the rules marked ERROR alone.
 
 ### Published weaknesses of real projects
 
@@ -144,7 +145,8 @@ Each tool read the code before and after the fix.
 ### Real web apps
 
 A fixed rule drew 20 open source web apps. Up to 40 results of each row were read at their place.
-The last two columns are for one app, the middle and the longest time, and the most memory.
+The last two columns give the middle and the longest time for one app, and the most memory. They are for the
+tool, not for the row.
 
 | Tool | Results | Read | Right | Unclear | Wrong | Seconds | Memory |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -235,7 +237,7 @@ for each language, the mistakes and how to repeat the run.
 
 This measures how BlackScope handles findings that somebody else prepared, not whether it can find
 any. In the one blind run, at `da5d5ef`, it made no mistake in 13 fictional scenarios with 218 items:
-it kept every item as an external report, saw 52 of 52 evidence problems, 12 of 12 exact and 20 of 20
+it kept every item as an external report, saw 52 of 52 evidence problems (without the check `possible-secret`), 12 of 12 exact and 20 of 20
 suspected duplicates, and judged 73 of 73 review steps rightly.
 
 A set without a mistake cannot show how good a tool is, only that it broke nothing there. The same
@@ -257,8 +259,7 @@ not run again. [What stays without a flag](findings.md#neither-removed-nor-flagg
 
 ## Time and memory
 
-The code check on public projects at `9c0f8be`, on 4-core Linux x86-64 cloud machines with Python 3.12
-and four processes. Memory is that of all processes together. One run each:
+The code check on public projects at `9c0f8be`, with four processes. Memory is that of all processes together. One run each:
 
 | Files in the project | Mostly | Time | Peak memory | Files too complex to finish |
 | ---: | --- | ---: | ---: | ---: |
@@ -276,6 +277,8 @@ Other projects of the same size can need more: 2,000 generated files took 1.2 Gi
 two large real projects 2.4 and 3.0 GiB. In the last project, one part of the check did not finish.
 With one process, the first three took 0.8, 10.9 and 54.5 seconds and gave the same result. The
 largest ones meet time limits, so [two runs can differ](check.md#speed-and-limits) there.
+
+On 4-core Linux x86-64 cloud machines with Python 3.12:
 
 | Other commands | Time | Peak memory |
 | --- | ---: | ---: |

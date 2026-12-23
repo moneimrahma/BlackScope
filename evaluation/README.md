@@ -12,8 +12,11 @@ before and after. None so far.
 
 Everything is fictional or restates an audit that BlackScope made of its own source. It is Apache-2.0
 like the repository. In both, one AI model wrote the labels and the code, and no person checked the
-labels, so both can share a mistake. Intervals are 95% Wilson intervals, shown from 20 cases. There is
-no combined score, and a figure with a zero denominator is `undefined`.
+labels, so both can share a mistake.
+
+Intervals are 95% Wilson intervals, shown from 20 cases. The cases were chosen by hand and many are related. An
+interval shows how much evidence there is, **not** what to expect on other files. There is no combined score, and a
+figure with a zero denominator is `undefined`.
 
 ## Imported findings
 
@@ -86,7 +89,7 @@ blind test.
 | Notes without effect | 4/4 | 14/14 | too few |
 | Display strings neutralized | 3/3 | 11/11 | too few |
 
-The further checks of scorer 2 on states, counts, history and text in each output had no miss either.
+The check `possible-secret` is not part of this. The further checks of scorer 2 on states, counts, history and text in each output had no miss either.
 Adapter 1 did not record processes and connections. All figures are in [results](results), one file for
 each set and scorer. The raw held-out output is not in the repository. Its SHA-256 is
 `d5d31297689d60405dfbe3315390bc70d049d9cd7cebe59b7ea4d77d5823210c`.
@@ -109,8 +112,9 @@ That is fixed.
 - Questions raised while labeling led to rulings that the implementer then had. The set tests whether
   clear rules were followed, more than whether unclear cases are handled well. One ruling was reworded
   because it conflicted with a held-out label. The implementer was not told about the case.
-- The held-out files were in shared storage and protected by a rule, not by access control. A check
-  after the scoring found no sign that they had been opened or copied.
+- The held-out files were in shared storage and protected by a rule, not by access control. Nobody
+  checked for copied text before the scoring. A check afterwards found no shared five-word phrase and, in the
+  available history, no sign that the files had been opened.
 
 ### What counts as correct
 
@@ -184,6 +188,7 @@ scanner needs only its own adapter.
 | Files that must not pass as clean | 12 | 32 |
 | Lines the contract does not settle, not scored | 14 | 57 |
 
+- **All code is small and tidy**, and both sets have one author, so they resemble each other more than real projects do.
 - The projects contain aliases, wrappers, names in variables, vendored and generated code, broken syntax,
   hybrids, migrated code, instructions aimed at a scanner, deep nesting, odd encodings and links that leave
   the folder.
@@ -245,8 +250,9 @@ held out are not scored.
 
 **The 8 uses not found with the right class.** Three are labels that a later ruling contradicts. Three are
 signing or key agreement calls with a key that the project already made: the scan reports the key once, not
-each call. One is a hash chosen by name at run time. One is a call inside a wrapper, where the scan reported
-the wrapper instead of the caller.
+each call. They were not on the list of contradicted labels, so nothing excuses them. One is a hash chosen by name at
+run time, where the scan reported nothing. One is a call inside a wrapper, which got the old hash of one caller as
+well. That caller was not reported.
 
 **The 5 false alarms.** Four are RSA key transport in old cipher suites, which a ruling asks for. The fifth is
 a real mistake: a generated file was read as normal code, because its marker is in a comment further down.
@@ -269,7 +275,7 @@ privacy check refuses BlackScope records.
 
 ### Second run, not blind
 
-The 0.4 release commit `05b60b1503af55e5a6ab7c21bb0b4b0fb17c4a71` was scored once on the same day. **The first
+The release commit `05b60b1503af55e5a6ab7c21bb0b4b0fb17c4a71` was scored once on the same day. **The first
 run stays the headline figure:** whoever coordinated the work knew its figures, and its mistakes in general
 words, before the release commit was chosen.
 
@@ -305,7 +311,7 @@ class or silent skips. Each one changes the figure that it should.
 `python -m tests.benchmark` runs in CI after the unit tests and stops on any mismatch. It has 114 counted
 fictional cases (93 development, 21 held out) for the configuration review: snapshots, refused inputs and
 permissions, simulated DNS and HTTP answers, hostile text, scripted exchanges and a toy application. No case is
-wrong, but the same author wrote cases and code. It is a regression check, **not** an estimate of how many
+wrong, but the same author wrote cases and code, and it does not check whether the advice in the reports is good. It is a regression check, **not** an estimate of how many
 problems BlackScope finds, and its labels are public.
 
 The first run (`7aafb24`) counted 102 cases, three of which repeated development cases, and counted empty inputs

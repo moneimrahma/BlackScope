@@ -1,6 +1,6 @@
 # Tutorial: your first ten minutes
 
-You will install BlackScope, run one demonstration and read two reports. Everything is
+You will install BlackScope, run one demonstration and read three reports. Everything is
 fictional. It needs no account, key or server.
 
 ## 1. Install

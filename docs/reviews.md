@@ -99,10 +99,11 @@ reference unless the owner has given new permission. Stop at once if permission 
 | --- | --- | --- |
 | Both | Verified TLS and HTTP 200, TLS 1.2 or 1.3, end date of the certificate | Other protocols, renewal, revocation |
 | `/` | Whether HSTS, CSP, Referrer-Policy and a framing rule are there, a few details of them, `nosniff`, and Secure, HttpOnly and SameSite across all cookies | Whether a policy works, what a cookie is for, other pages |
-| `/.well-known/security.txt` | Whether `Contact:` and `Policy:` are there, and whether `Expires` is over | Whether the contact works or the file follows its standard |
+| `/.well-known/security.txt` | Whether there is a `Contact:` with `mailto:` or an HTTPS address, a `Policy:` with an HTTPS address, and an `Expires` that is not over. Other forms, such as a phone number, count as missing | Whether the contact works or the file follows its standard |
 
 Headers, cookie names and values, page text, network addresses and contact addresses are never saved. No
-link is opened. Unusual policies, such as several CSP headers, leave the detail unknown. A certificate that
+link is opened. Several CSP headers, or a CSP with nonces, leave the detail unknown. If the page sets no cookie, the
+cookie settings stay unknown. A certificate that
 ends within seven days is marked urgent. That does not mean that its renewal failed.
 
 Limits, all of which refuse the request or its answer:
@@ -110,8 +111,10 @@ Limits, all of which refuse the request or its answer:
 - One DNS look-up. If any address in the answer is not public, all of it is refused. The connection goes to
   one checked IPv4 address, on port 443, with TLS 1.2 or newer and the certificate list of the system.
 - No proxy, sign-in, cookies, redirects, second try or fallback to HTTP.
-- Ten seconds in all, HTTP/1.0 or 1.1 with status 200, up to 100 headers and 16 KiB. `security.txt` must be
-  plain text of at most 32 KiB.
+- Ten seconds for the network. A name look-up by the system can run longer. HTTP/1.0 or 1.1 with status 200, up to
+  100 headers and 16 KiB. `security.txt` must be plain text of at most 32 KiB.
+- Also refused: a host without IPv4, a page that declares more than 1 MiB, and a `security.txt` that is compressed,
+  chunked, not UTF-8 or has no stated length.
 - A failure gives **no result**. It is not a finding. This is not a firewall: protect the resolver, the
   certificate list and the network yourself.
 
@@ -128,6 +131,8 @@ review.
   evidence and reports stay out of Git, issues, model inputs and synced folders.
 - [ ] A separate account without root access and one home folder for each organization. Do not switch `$HOME` or
   computers to use a permission again: another installation does not know that it was used.
+- [ ] Collector, address and the one attempt are written in a private register **before** the request. Nobody shares a
+  login.
 - [ ] A named person compared the record with the signed original and decided to go.
 
 Write down the time, the outcome and deviations privately. On doubt, expiry, withdrawal, trouble for the
@@ -165,8 +170,10 @@ later_sha=$(blackscope report "$later")
 ```
 
 HSTS is now present. Settings left out of the second file are unknown, **not fixed**. Both permissions must
-still stand and name the same organization, owner, assets, exclusions, activity, sharing terms and target. A
-second HTTPS request needs a new permission. A change does not prove a fix.
+still stand and name the same organization, owner, assets, exclusions, activity, sharing terms and target. The second
+record must be later. A second HTTPS request needs a new written permission, a new reference and the whole checklist
+again. **Never extend an expired permission or change evidence to make a comparison work.** A change does not prove a
+fix.
 
 ## Share one lesson
 
@@ -187,7 +194,8 @@ To mention the improvement as well, get consent for both reports and add
 `--after "$later" --after-sha256 "$later_sha"`. The setting must have changed from `false` to `true`.
 
 This saves a general draft, `education.md`, and publishes nothing. Before you share it, check consent again,
-also for the exact final text and pictures, and stop if it is withdrawn. In demo and rehearsal records the
+also for the exact final text and pictures, and that nothing in them points to the owner. Stop if consent is
+withdrawn. In demo and rehearsal records the
 approval is marked `simulated`. In others it states what you said, not proof.
 
 ## Withdraw and delete
