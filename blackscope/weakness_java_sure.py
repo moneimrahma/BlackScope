@@ -40,9 +40,8 @@ SAMPLE = "This lies in a folder of examples. Does an app that you run use it?"
 UNUSED = (
     "Nothing in this project seems to call this method. Does something else use it?"
 )
-RIGHTS = "A check for a role or a right was seen before this. Whom does it let in?"
-ADMINS = re.compile(
-    r"(?i)admin|super_?user|staff|(?<![a-z])(?:root|system|sys)(?![a-z])"
+RIGHTS = (
+    "A role check was seen here. Whom does it let in, and may each of them do this?"
 )
 MAX_SEEN = 400  # methods that are looked at on the way back from one place
 
@@ -216,26 +215,20 @@ class Reach:
             seen |= called
         if waiting:
             return None
-        if lives or not all(map(self.special, routes)):
+        if lives or not all(map(self.checked, routes)):
             return None
         return RIGHTS if routes else UNUSED
 
-    def special(self, route):
-        """Whether only people with a right that others do not have get there."""
+    def checked(self, route):
+        """Whether the route or a setting asks for a role. Which one is not looked at."""
         from .weakness_java_access import marked
 
-        for marks in (route.marks, route.above):
-            said = marked(marks)
-            if said is not None:
-                words = [n for n, _ in marks if not n.endswith("Mapping")]
-                words += [str(t) for _, some in marks for v in some.values() for t in v]
-                words = [w for w in words if not w.startswith("/")]
-                return said == ROLE and any(map(ADMINS.search, words))
-        return self.gates.ask(route.method, route.pattern)[0] == ROLE
+        said = marked(route.marks) or marked(route.above)
+        return (said or self.gates.ask(route.method, route.pattern)[0]) == ROLE
 
 
 def proven(project, found):
-    """What only examples, unused methods or administrators reach is a question."""
+    """What lies behind a role check, in examples or in unused methods is a question."""
     reach = None
     for one in found:
         if one.certainty == FOUND:
