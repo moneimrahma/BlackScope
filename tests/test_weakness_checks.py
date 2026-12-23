@@ -2085,6 +2085,11 @@ class Checks(unittest.TestCase):
                 Path(folder, name).write_text(text, encoding="utf-8")
             entries = weakness_scan.scan(folder)["entries"]
         asked = [e for e in entries if e["question"] == ADMIN]
+        # Whom the check lets in is not known, also if its name says administrators.
+        self.assertIn("saw a check of a role", ADMIN)
+        self.assertNotIn(
+            "administrator", " ".join(e["question"] or "" for e in entries)
+        )
         self.assertEqual(len(asked), 1)
         self.assertEqual(
             asked[0]["note"],
