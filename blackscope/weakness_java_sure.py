@@ -40,7 +40,7 @@ SAMPLE = "This lies in a folder of examples. Does an app that you run use it?"
 UNUSED = (
     "Nothing in this project seems to call this method. Does something else use it?"
 )
-RIGHTS = "Only administrators seem to get here. May each of them do this?"
+RIGHTS = "Only people with a certain right seem to get here. May each of them do this?"
 ADMINS = re.compile(
     r"(?i)admin|super_?user|staff|(?<![a-z])(?:root|system|sys)(?![a-z])"
 )

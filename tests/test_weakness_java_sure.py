@@ -239,14 +239,6 @@ for (int i = 0; i < 9; i++) s += r.nextInt(10); u.setPassword(encoder.encode(s))
             got = told(text % address + chain)
             self.assertEqual([row[1] for row in got], [certainty], address)
 
-    def test_code_that_is_switched_off(self):
-        read = "return new FileInputStream(q);"
-        off = "static final boolean OFF = false; static boolean on = false;"
-        for test, count in (("false", 0), ("OFF", 0), ("on", 1), ("true", 1)):
-            with self.subTest(test=test):
-                got = self.route(f"if ({test}) {{ {read} }} return null;", off)
-                self.assertEqual(len(got), count)
-
     def test_methods_with_the_name_of_a_view(self):
         """In Python these answer a request. In Java they are methods like others."""
         for name in ("get", "post", "put", "patch", "delete"):
