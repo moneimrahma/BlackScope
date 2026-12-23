@@ -1,6 +1,5 @@
 import contextlib
 import fcntl
-import io
 import json
 import os
 import subprocess
@@ -9,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import guide_steps, install, offline_checks, run_tests
+from scripts import guide_steps, install, offline_checks
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -259,43 +258,3 @@ class Scanners(unittest.TestCase):
         ):
             with self.assertRaisesRegex(SystemExit, reason):
                 self.scan(**changed)
-
-
-class Parts(unittest.TestCase):
-    def test_ci_runs_every_module_once(self):
-        workflow = run_tests.WORKFLOW.read_text()
-        names = run_tests.modules()
-        self.assertEqual(names, sorted(map(str, Path("tests").glob("test_*.py"))))
-        with contextlib.redirect_stdout(io.StringIO()):
-            run_tests.check(workflow)
-        for count in (1, 2, 3, 80):
-            parts = run_tests.split([*names, "tests/test_new.py"], count)
-            self.assertEqual(
-                sorted(sum(parts, [])), sorted([*names, "tests/test_new.py"])
-            )
-        for old, new in (
-            ("part: [1, 2]", "part: [1]"),
-            ("part: [1, 2]", "part: [2, 2]"),
-            ("part: [1, 2]", "piece: [1, 2]"),
-            ("$PART/2", "$PART/3"),
-            ("run_tests.py --part", "other.py --part"),
-        ):
-            self.assertIn(old, workflow)
-            with self.subTest(new=new), self.assertRaises(SystemExit):
-                run_tests.check(workflow.replace(old, new, 1))
-        with patch.object(run_tests, "split", return_value=[names[1:]]):
-            with self.assertRaisesRegex(SystemExit, "no part"):
-                run_tests.check(workflow)
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(contextlib.chdir(root))
-        Path("tests").mkdir()
-        for name, body, tests in (
-            ("good", "def test_a(self): pass", 1),
-            ("bad", "def test_a(self): self.fail()", None),
-            ("none", "pass", None),
-        ):
-            path = Path(f"tests/test_{name}.py")
-            path.write_text(
-                f"import unittest\nclass A(unittest.TestCase):\n    {body}\n"
-            )
-            self.assertEqual(run_tests.run(str(path))[1], tests, name)

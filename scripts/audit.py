@@ -157,9 +157,7 @@ def files():
         workflows == [Path(".github/workflows/checks.yml")], "Review workflow inventory"
     )
     check(stat.S_ISREG(workflows[0].lstat().st_mode), "Unexpected workflow file")
-    text = workflows[0].read_text()
-    for name in ("python", "part"):
-        text = text.replace(f"${{{{ matrix.{name} }}}}", "")
+    text = workflows[0].read_text().replace("${{ matrix.python }}", "")
     lines = [line.strip() for line in text.splitlines()]
     runners = [line for line in lines if line.startswith("runs-on:")]
     check(
