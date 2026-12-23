@@ -5,9 +5,11 @@ import os
 import subprocess
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
+from blackscope import system
 from scripts import guide_steps, install, offline_checks
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -190,6 +192,39 @@ class Installer(unittest.TestCase):
         with patch.object(os, "geteuid", return_value=0):
             with self.assertRaisesRegex(install.Stop, "without sudo"):
                 install.check_system()
+
+    def on(self, name, version, answer=0):
+        """What the installer says on another system, or None if it would go on."""
+        done = subprocess.CompletedProcess([], answer)
+        with (
+            patch.object(install.sys, "platform", name[0]),
+            patch.object(install.os, "uname", lambda: Namespace(machine=name[1])),
+            patch.object(install.sys, "version_info", version),
+            patch.object(install.sys, "version", ".".join(map(str, version))),
+            patch.object(install.subprocess, "run", return_value=done),
+        ):
+            try:
+                install.check_system()
+            except install.Stop as error:
+                return str(error)
+        return None
+
+    def test_each_system_is_told_what_it_lacks(self):
+        mac, arm = ("darwin", "arm64"), ("linux", "aarch64")
+        self.assertIsNone(self.on(mac, (3, 13, 0)))
+        self.assertIsNone(self.on(arm, (3, 12, 0)))
+        old = self.on(mac, (3, 9, 6))
+        self.assertIn("3.13 or newer on macOS is required, this is 3.9.6", old)
+        self.assertIn("brew install python", old)
+        self.assertEqual(len(old.splitlines()), 1)
+        self.assertIn("3.13 or newer on macOS", self.on(mac, (3, 12, 10)))
+        self.assertIn("3.12 or newer is required", self.on(arm, (3, 11, 9)))
+        self.assertIn("xcode-select --install", self.on(mac, (3, 14, 0), answer=2))
+        for name in (("darwin", "x86_64"), ("linux", "riscv64"), ("win32", "AMD64")):
+            self.assertIn("macOS on Apple silicon", self.on(name, (3, 9, 6)))
+
+    def test_the_program_and_the_installer_agree(self):
+        self.assertEqual(install.SUPPORTED, system.SUPPORTED)
 
 
 class GuideSteps(unittest.TestCase):

@@ -11,7 +11,7 @@ import unittest
 import weakref
 from unittest.mock import patch
 
-from blackscope import crypto_registry, crypto_walk, stopping
+from blackscope import crypto_registry, crypto_walk, stopping, system
 from blackscope.crypto_analysis import Analysis, Use
 from tests import test_crypto_check
 
@@ -120,10 +120,10 @@ class OneFile(test_crypto_check.Code):
             patch.object(crypto_registry, "SECONDS", 60),
             patch.object(crypto_registry, "MEMORY", 100_000_000),
         ):
-            used = crypto_registry._memory()
+            used = system.memory()
             report = self.scan()
             # What it held refers to itself, so it must have been collected.
-            self.assertLess(crypto_registry._memory(), used + 50_000_000)
+            self.assertLess(system.memory(), used + 50_000_000)
         self.assertEqual(self.reasons(report), {"b.fictional": "too-complex"})
         self.assert_restored()
 

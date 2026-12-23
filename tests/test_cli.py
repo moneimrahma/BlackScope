@@ -26,10 +26,13 @@ from blackscope import (
     policy,
     recovery,
     reporting,
+    system,
     workflow,
 )
 from blackscope.assessment import RULES, report
 from blackscope.storage import workspace
+from tests import systems
+from tests.systems import complete
 from tests.test_findings_matching import native
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -669,7 +672,10 @@ class Messages(Home):
             "resource": "https://demo.example/",
         }
         key = workflow.begin(grant, "https", policy.now())
-        with patch.object(workflow, "collect", side_effect=ConnectionError(CANARY)):
+        with (
+            patch.object(system, "complete", return_value=True),
+            patch.object(workflow, "collect", side_effect=ConnectionError(CANARY)),
+        ):
             err = self.refused("collect", key, "--confirm-https")
         for words in ("attempt.json", "is used", "Do not try again"):
             self.assertIn(words, err)
@@ -768,6 +774,7 @@ class Terminal(Home):
             os.close(master)
         return process.returncode, (out or b"").decode(), text.decode()
 
+    @complete
     def test_progress_and_color_only_on_a_terminal(self):
         code, out, err = self.terminal("rehearse")
         self.assertEqual(code, 0)
@@ -787,6 +794,7 @@ class Terminal(Home):
         self.assertNotIn(b"Next:", done.stderr)
         self.assertNotIn(b"\x1b", done.stdout + done.stderr)
 
+    @complete
     def test_a_person_gets_the_next_command_instead_of_json(self):
         code, _, text = self.terminal("rehearse", both=True)
         self.assertEqual(code, 0)
@@ -844,7 +852,7 @@ class Terminal(Home):
 
     def test_help_that_cannot_be_delivered_is_a_lost_result(self):
         for args in (["--help"], ["--version"], ["findings", "list", "--help"]):
-            with self.subTest(args=args), open("/dev/full", "w") as full:
+            with self.subTest(args=args), systems.full() as full:
                 done = subprocess.run(
                     self.command(*args),
                     stdout=full,
@@ -871,7 +879,7 @@ class Terminal(Home):
 
     def test_lost_result_is_reported_and_can_be_found_again(self):
         key = self.demo()
-        with open("/dev/full", "w") as full:
+        with systems.full() as full:
             done = subprocess.run(
                 self.command("report", key),
                 stdout=full,
@@ -896,6 +904,7 @@ class Terminal(Home):
 
 
 class Doctor(Home):
+    @complete
     def test_names_the_affected_features(self):
         done = SimpleNamespace(returncode=1, stdout=b"")
         with patch.object(doctor.subprocess, "run", return_value=done):
@@ -927,7 +936,28 @@ class Doctor(Home):
     def test_this_computer(self):
         code, out, _ = self.call("doctor")
         self.assertEqual(code, 0, out)
-        self.assertIn("Ready: rehearse", out)
+        self.assertIn("Ready: check, paste, again and all private records", out)
+        self.assertNotIn("FIX", out)
+        self.assertEqual("Ready: rehearse" in out, systems.COMPLETE)
+        self.assertEqual(
+            "rehearse and collect work only on" in out, not systems.COMPLETE
+        )
+
+    def test_a_system_without_rehearse_is_ready_for_the_rest(self):
+        for name in system.SUPPORTED[1:]:
+            with self.subTest(name=name), patch.object(system, "name", lambda: name):
+                code, out, _ = self.call("doctor", "--json")
+                data = json.loads(out)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(
+                    data["features"],
+                    {"all private records": True, "rehearse": False, "collect": False},
+                )
+                self.assertEqual(data["not_on_this_system"], ["rehearse", "collect"])
+        with patch.object(system, "name", lambda: ("darwin", "x86_64")):
+            code, out, _ = self.call("doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("FIX  Supported system: darwin x86_64", out)
 
 
 if __name__ == "__main__":

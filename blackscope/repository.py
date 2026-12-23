@@ -5,6 +5,7 @@ BlackScope writes the files itself. So attributes, filters, hooks, submodules, l
 settings in the repository are data that nothing acts on.
 """
 
+import errno
 import os
 import re
 import shutil
@@ -335,6 +336,13 @@ def _usable(path):
     )
 
 
+# Two names that are one here, a name in letters this disk does not take, or a long path.
+REFUSED = {
+    *(errno.EEXIST, errno.ENOTDIR, errno.EISDIR),
+    *(errno.EILSEQ, errno.ENAMETOOLONG),
+}
+
+
 class _LeftOut:
     def __init__(self):
         self.counts, self.entries, self.not_listed = Counter(), [], 0
@@ -417,7 +425,9 @@ def _unpack(git, address, commit, folder):
             _room(folder)
             try:
                 _write(folder, path, content)
-            except (FileExistsError, NotADirectoryError, IsADirectoryError):
+            except OSError as error:
+                if error.errno not in REFUSED:
+                    raise
                 left.add(path, UNUSABLE)
     return left.result()
 

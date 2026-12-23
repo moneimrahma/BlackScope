@@ -9,7 +9,7 @@ import os
 import textwrap
 from collections import Counter
 
-from . import check_compared, crypto_report, weakness_recommend
+from . import check_compared, console, crypto_report, weakness_recommend
 from .crypto_analysis import UNSUPPORTED
 from .crypto_catalog import CLASSES, OUTDATED, PURPOSES, UNKNOWN, VULNERABLE
 from .crypto_recommend import recommend
@@ -316,6 +316,20 @@ def questions(report):
 def _count(levels):
     parts = [f"{levels[name]} {name}" for name in SEVERITIES if levels[name]]
     return ", ".join(parts)
+
+
+def nothing_read(report):
+    """1 as exit code, with a message, if there was code but none of it could be read."""
+    files, counts = report["summary"]["files"], report["skipped"]["counts"]
+    left = sum(count for name, count in counts.items() if name in ON_PURPOSE)
+    if files["examined"] or files["partly_examined"] or files["found"] == left:
+        return 0
+    console.message(
+        "Failed: not one file of code or settings could be read, so this check says "
+        "nothing about your code. The report names the reasons.",
+        "red",
+    )
+    return 1
 
 
 def coverage(report):

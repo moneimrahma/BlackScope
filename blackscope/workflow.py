@@ -3,7 +3,7 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
-from . import stopping
+from . import stopping, system
 from .assessment import (
     consistent_cookies,
     declarations,
@@ -232,6 +232,7 @@ def assess(key, snapshot=None):
 
 
 def collect_once(key, *, confirmed):
+    require(system.complete(), "Collect requires Linux x86-64")
     _capture(key, "https", confirmed=confirmed)
 
 

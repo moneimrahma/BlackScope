@@ -47,7 +47,7 @@ cryptography from the [first run](quantum-evaluation.md#first-run) on `5c75277`.
 | Install, upgrade, go back, remove | Manual `pip` steps | One script, old version kept on failure | CI follows [install.md](install.md), [test_install](../tests/test_install.py) | Works on [listed systems](install.md#what-was-tested) |
 | Keep records across versions | Not tested | Records from 0.1.0 and 0.2.0 checked | `scripts/upgrade_check.py` in CI | Works, with [stated exceptions](install.md#upgrade) |
 | Same bytes from the same commit | No, two builds differed | Yes | [test_packaging](../tests/test_packaging.py), builds with Python 3.12 and 3.15 in CI | Works. Not signed |
-| Python versions tested | 3.12 | 3.12 to 3.15 | CI | Works. Linux x86-64 only |
+| Python versions tested | 3.12 | 3.12 to 3.15 | CI | Works. 3.13 or newer on macOS |
 | Dependency list and advisories | PyPI metadata only | CycloneDX inventory and a dated OSV check | CI | Works for pinned Python tools |
 | Secret and workflow scan | Pattern check, optional scanners | Gitleaks and zizmor on every change | CI | Works. History not scanned |
 | **Not provided** | | | | |

@@ -24,6 +24,13 @@ BUILDS = BASE / "builds"
 CURRENT = BASE / "current"
 LAUNCHER = Path.home() / ".local/bin/blackscope"
 TARGET = CURRENT / "bin/blackscope"
+# Only the first one can run rehearse and collect, which need the openssl command.
+SUPPORTED = (("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"))
+QUIET = {
+    "stdin": subprocess.DEVNULL,
+    "stdout": subprocess.DEVNULL,
+    "stderr": subprocess.DEVNULL,
+}
 
 
 class Stop(Exception):
@@ -110,20 +117,28 @@ def check_user():
 
 
 def check_system():
-    if sys.version_info < (3, 12):
+    here = sys.platform, os.uname().machine
+    if here not in SUPPORTED:
+        stop("only Linux on x86-64 or ARM and macOS on Apple silicon are supported.")
+    mac = here[0] == "darwin"
+    if sys.version_info < ((3, 13) if mac else (3, 12)):
+        wanted, get = "Python 3.12 or newer", ""
+        if mac:
+            wanted = "Python 3.13 or newer on macOS"
+            get = "Get it from https://www.python.org/downloads/macos/ or with brew install python. "
         stop(
-            "Python 3.12 or newer is required, this is "
-            + sys.version.split()[0]
-            + ". Run this script with a newer one, for example python3.12."
+            f"{wanted} is required, this is {sys.version.split()[0]}. {get}"
+            f"Run this script with a newer one, for example python3.{13 if mac else 12}."
         )
-    if sys.platform != "linux" or os.uname().machine != "x86_64":
-        stop("only Linux on x86-64 is supported.")
     check_user()
+    if mac and subprocess.run(["/usr/bin/xcode-select", "-p"], **QUIET).returncode:
+        # Without them, macOS has programs that only offer to install the real ones.
+        stop("install Apple's command line tools first: xcode-select --install")
     missing = [
         package
         for package, found in (
             ("git", Path("/usr/bin/git").exists()),
-            ("openssl", Path("/usr/bin/openssl").exists()),
+            ("openssl", here != SUPPORTED[0] or Path("/usr/bin/openssl").exists()),
             ("python3-venv", importlib.util.find_spec("ensurepip")),
         )
         if not found

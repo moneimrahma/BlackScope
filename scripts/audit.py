@@ -13,6 +13,11 @@ from contextlib import chdir
 from hashlib import sha256
 from pathlib import Path
 
+# Standard runners, which are free for a public repository.
+RUNNERS = {
+    f"runs-on: {name}"
+    for name in ("ubuntu-24.04", "ubuntu-26.04", "ubuntu-24.04-arm", "macos-15")
+}
 PINS = {"flit_core": "4.2.0", "ruff": "0.17.8"}
 SECRET = re.compile(
     rb"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|"
@@ -164,8 +169,9 @@ def files():
         [line for line in lines if line.startswith("permissions:")]
         == ["permissions: {}"]
         and runners
-        and set(runners) <= {"runs-on: ubuntu-24.04", "runs-on: ubuntu-26.04"}
-        and lines.count("timeout-minutes: 10") == len(runners),
+        and set(runners) <= RUNNERS
+        and lines.count("timeout-minutes: 10") + lines.count("timeout-minutes: 20")
+        == len(runners),
         "Missing workflow restriction",
     )
     for forbidden in (

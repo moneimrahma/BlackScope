@@ -50,6 +50,7 @@ Each command starts, reads or writes files under `~/.blackscope`, and exits.
 | `explain`: manual exchange, local service | `advisory`; `interpretation`, `local_chat` |
 | Copy a GitHub repository for `check` | `repository` |
 | Start another program with limits, and end its process group | `programs` |
+| What Linux and macOS do in different ways | `system` |
 | Rehearsal and its confined fictional application | `rehearsal`, `_workshop` |
 | Toy states for the [benchmark](benchmark.md). No command uses it | `laboratory` |
 

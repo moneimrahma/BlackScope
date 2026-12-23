@@ -8,6 +8,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
+from . import system
 from .policy import Denied, require
 from .storage import store
 
@@ -44,15 +45,14 @@ def _run(*command):
 
 def _python():
     found = ".".join(map(str, sys.version_info[:3]))
-    return sys.version_info >= (3, 12), found, "Install Python 3.12 or newer."
+    return sys.version_info >= system.PYTHON, found, f"Install {PYTHON}."
 
 
 def _platform():
-    found = f"{sys.platform} {os.uname().machine}"
     return (
-        sys.platform == "linux" and os.uname().machine == "x86_64",
-        found,
-        "Use Linux on x86-64. Other platforms are not supported for the rehearsal.",
+        system.name() in system.SUPPORTED,
+        " ".join(system.name()),
+        "Use Linux on x86-64 or ARM, or macOS on Apple silicon.",
     )
 
 
@@ -138,12 +138,13 @@ def _space():
     return free >= SPACE, f"{free // SPACE} MiB free, 1 MiB needed", fix
 
 
+PYTHON = "Python " + ".".join(map(str, system.PYTHON)) + " or newer"
 CHECKS = (
-    ("Python 3.12 or newer", FEATURES, _python),
+    ("Supported system", FEATURES, _platform),
+    (PYTHON, FEATURES, _python),
     ("Home folder permissions", FEATURES, _home),
     ("Free disk space", FEATURES, _space),
     ("OpenSSL 3 in Python", (REHEARSE, COLLECT), _library),
-    ("Linux on x86-64", (REHEARSE,), _platform),
     ("OpenSSL command", (REHEARSE,), _tool),
     ("Seccomp isolation", (REHEARSE,), _isolation),
     ("Trusted certificate list", (COLLECT,), _roots),
@@ -151,8 +152,10 @@ CHECKS = (
 
 
 def examine():
-    checks = []
+    checks, here = [], system.complete()
     for name, affects, check in CHECKS:
+        if not here and RECORDS not in affects:
+            continue
         passed, found, fix = check()
         require(type(passed) is bool)
         checks.append(
@@ -170,8 +173,10 @@ def examine():
         "checks": checks,
         "features": {
             feature: all(c["passed"] for c in checks if feature in c["affects"])
+            and (here or feature == RECORDS)
             for feature in FEATURES
         },
+        "not_on_this_system": [] if here else [REHEARSE, COLLECT],
     }
 
 
@@ -187,11 +192,18 @@ def render(report):
             yield f"       Fix:     {check['fix']}", None
     yield "", None
     for feature, ready in report["features"].items():
+        if feature in report["not_on_this_system"]:
+            continue
+        name = f"check, paste, again and {feature}" if feature == RECORDS else feature
         yield (
-            f"{'Ready' if ready else 'Not ready'}: {feature}",
+            f"{'Ready' if ready else 'Not ready'}: {name}",
             "green" if ready else "red",
         )
+    if report["not_on_this_system"]:
+        yield "rehearse and collect work only on Linux with x86-64.", None
+    else:
+        yield "collect also needs separate written permission.", None
     yield (
-        "collect also needs separate written permission. This check does not test the network, the clock or disk quotas.",
+        "This check does not test the network, the clock or disk quotas.",
         None,
     )

@@ -16,7 +16,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from . import stopping
+from . import stopping, system
 
 TICK = 0.1
 ERRORS = 1024 * 1024
@@ -63,7 +63,7 @@ def _watch(lifeline):
     the parent would follow a thread and would not reach what the program starts itself.
     """
     signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())
-    for name in os.listdir("/proc/self/fd"):
+    for name in os.listdir(system.OPEN):
         if int(name) != lifeline:
             try:
                 os.close(int(name))
@@ -92,12 +92,13 @@ def _guard(lifeline):
 
 
 def _limits(file_size, memory):
+    limits = [(resource.RLIMIT_FSIZE, file_size)]
+    if not system.MAC:  # It refuses every limit for memory.
+        limits.append((resource.RLIMIT_DATA, memory))
+
     def apply():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        for kind, value in (
-            (resource.RLIMIT_FSIZE, file_size),
-            (resource.RLIMIT_DATA, memory),
-        ):
+        for kind, value in limits:
             _, most = resource.getrlimit(kind)
             if most != resource.RLIM_INFINITY:
                 value = min(value, most)

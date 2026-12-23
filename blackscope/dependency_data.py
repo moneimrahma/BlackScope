@@ -12,7 +12,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from . import console, stopping
+from . import console, stopping, system
 from .dependency_advisories import (
     ECOSYSTEMS,
     UNUSABLE,
@@ -86,6 +86,9 @@ def register(commands):
 
 def _connection():
     context = ssl.create_default_context()
+    if system.MAC and not context.cert_store_stats()["x509_ca"]:
+        # Python from python.org has no certificates until a script of its own has run.
+        context.load_verify_locations(cafile=system.ROOTS)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return http.client.HTTPSConnection(HOST, timeout=60, context=context)
 

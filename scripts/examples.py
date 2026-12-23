@@ -61,8 +61,9 @@ def command(clock):
     return cli.main()
 
 
-def generate():
-    """Return the demo's output and the example files it leads to."""
+def generate(demo=True):
+    """Return the demo's output and the example files it leads to. Without the demo, only
+    the files of the check, which are the same on every system."""
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         clock = home / "clock"
@@ -90,18 +91,20 @@ def generate():
                 raise SystemExit(f"{done.stdout}{Path(command[-1]).name} failed.")
             return done.stdout
 
-        output = run(home, sys.executable, str(ROOT / "scripts/demo.py"))
-        paths = [
-            Path(line.strip())
-            for line in output.splitlines()
-            if line.startswith(f"    {home}")
-        ]
-        review, _, *exports = paths
-        files = {
-            "configuration-review.md": review.read_bytes(),
-            "configuration-review.json": review.with_suffix(".json").read_bytes(),
-        }
-        files |= {path.name: path.read_bytes() for path in exports}
+        output, files = "", {}
+        if demo:
+            output = run(home, sys.executable, str(ROOT / "scripts/demo.py"))
+            paths = [
+                Path(line.strip())
+                for line in output.splitlines()
+                if line.startswith(f"    {home}")
+            ]
+            review, _, *exports = paths
+            files = {
+                "configuration-review.md": review.read_bytes(),
+                "configuration-review.json": review.with_suffix(".json").read_bytes(),
+            }
+            files |= {path.name: path.read_bytes() for path in exports}
         # A copy, so that the commit of this checkout is not in the result.
         other = home / "check"
         code = shutil.copytree(CODE, other / CODE.name)

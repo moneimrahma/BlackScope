@@ -14,7 +14,7 @@ from .errors import Usage
 
 EXIT_CODES = """exit codes:
   0    done
-  1    doctor found something to fix
+  1    doctor found something to fix, or a check could not read a single file
   2    refused; the message says why and what was changed
   3    stopped unexpectedly, or the result could not be delivered
   130  interrupted with Ctrl-C (143: terminated, 129: terminal closed)

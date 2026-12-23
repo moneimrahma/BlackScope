@@ -13,7 +13,7 @@ import signal
 import threading
 from collections import deque
 
-from . import stopping
+from . import stopping, system
 from .policy import require
 
 MOST = 64
@@ -68,7 +68,7 @@ def _opened(answer):
 
 def usual():
     """How many processes to use if nobody says so."""
-    count = len(os.sched_getaffinity(0))
+    count = system.processors()
     try:
         with open("/proc/meminfo", "rb") as stream:
             free = next(line for line in stream if line.startswith(b"MemAvailable"))
@@ -124,7 +124,7 @@ def _serve(work, tasks, results, lifeline):
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     stopping.forget()
     kept = {tasks, results, lifeline}
-    for name in os.listdir("/proc/self/fd"):
+    for name in os.listdir(system.OPEN):
         if int(name) not in kept:
             try:
                 os.close(int(name))

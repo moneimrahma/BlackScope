@@ -1,0 +1,64 @@
+"""What the systems that BlackScope runs on do in different ways."""
+
+import fcntl
+import functools
+import os
+import resource
+import sys
+
+MAC = sys.platform == "darwin"
+SUPPORTED = (("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"))
+# Before 3.13, Python cannot wait for a program on macOS without collecting it.
+PYTHON = (3, 13) if MAC else (3, 12)
+# Lists the numbers of the files that this process has open.
+OPEN = "/dev/fd" if MAC else "/proc/self/fd"
+# The certificates that macOS brings along.
+ROOTS = "/etc/ssl/cert.pem"
+USAGE, NUMBERS, FOOTPRINT = 2, 64, 9
+
+
+def name():
+    return sys.platform, os.uname().machine
+
+
+def complete():
+    """Whether rehearse and collect work here. All other commands need less."""
+    return name() == SUPPORTED[0]
+
+
+def processors():
+    if MAC:
+        return os.cpu_count() or 1
+    return len(os.sched_getaffinity(0))
+
+
+@functools.cache
+def _library():
+    import ctypes
+
+    return ctypes, ctypes.CDLL("/usr/lib/libproc.dylib")
+
+
+def memory():
+    """The private memory of this process in bytes, or 0 if it is not known."""
+    try:
+        if MAC:
+            ctypes, library = _library()
+            usage = (ctypes.c_uint64 * NUMBERS)()
+            failed = library.proc_pid_rusage(os.getpid(), USAGE, ctypes.byref(usage))
+            return 0 if failed else usage[FOOTPRINT]
+        with open("/proc/self/statm", "rb") as stream:
+            return int(stream.read().split()[5]) * resource.getpagesize()
+    except Exception:
+        return 0
+
+
+def flush(fd):
+    """Return once the disk has what was written. On macOS, fsync alone leaves it in the
+    memory of the disk, where it is lost if the power fails."""
+    os.fsync(fd)
+    if MAC:
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+        except OSError:
+            return  # Not every disk can do it.

@@ -9,6 +9,7 @@ from http.client import HTTPResponse
 from unittest.mock import patch
 
 from blackscope import policy, rehearsal
+from tests.systems import complete
 
 
 class Action(Enum):
@@ -23,6 +24,7 @@ class Action(Enum):
     LOGOUT = "POST /sign-out"
 
 
+@complete
 class WorkshopTests(unittest.TestCase):
     @contextmanager
     def workshop(self):

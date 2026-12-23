@@ -157,6 +157,10 @@ def run(args):
         args.sarif = False
         check.run_show(args)
         return
+    from .check_report import nothing_read
+
     start = now()
     crypto_store.deadline(args.delete_by, start)
-    deliver(args, perform(root(args.directory), start, args))
+    report = perform(root(args.directory), start, args)
+    deliver(args, report)
+    return nothing_read(report)

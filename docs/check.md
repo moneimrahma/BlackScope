@@ -186,7 +186,8 @@ code scanning services read. Both go to stdout and nothing else does.
 blackscope check . --confirm-permission --sarif > blackscope.sarif
 ```
 
-The exit code is 0 for a finished check, whatever it found. In the JSON report,
+The exit code is 0 for a finished check, whatever it found. It is 1 if there are files of code or
+settings but not one could be read. In the JSON report,
 `summary.found` counts the problems by severity and `summary.to_check` everything that a person
 must check. `summary.probable` counts those of them that are probably a weakness. `complete`
 says whether all code and settings were read. SARIF results that a person must check have rule

@@ -85,7 +85,7 @@ and findings are left out. Record IDs are still private.
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | `doctor` found something to fix. |
+| 1 | `doctor` found something to fix, or `check`, `again` or `crypto scan` found files of code or settings but could not read a single one. |
 | 2 | Refused. Lines after `Denied:` say what changed, why, and what to do next. |
 | 3 | BlackScope stopped unexpectedly, or could not deliver the result (for example, a full disk or closed pipe). Work may have been saved. Run `blackscope status`. |
 | 130, 143, 129 | Stopped by Ctrl-C, a termination request or a closed terminal. If the work was already saved, the message says so. |
