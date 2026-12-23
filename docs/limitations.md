@@ -37,6 +37,9 @@ This page lists the important limits in one place. Each links to the detail.
   can stand where the scan does not see it. If a check cannot be understood, or nothing shows who
   owns a record, the scan stays silent. tRPC, GraphQL, websockets, Remix and SvelteKit are not
   covered here.
+- Requests of the server to an address from the input, and fields that a visitor must not set,
+  are always asked too, and private data [mostly](check.md#what-it-looks-for). A real problem of
+  these kinds stands among the questions, so read those as well.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
