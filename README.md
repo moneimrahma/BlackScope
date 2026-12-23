@@ -112,8 +112,11 @@ What was missed. Time and memory: from the smallest to the largest project.
 <!-- end of final figures -->
 
 An input that seems to reach a dangerous call is not called a problem, but probably a weakness
-that you must check. Read each result at its place before you act on it. On large projects some
-files are [too complex to finish](docs/limitations.md#code-scan), and the report names them.
+that you must check. Read each result at its place before you act on it.
+
+**Size.** BlackScope is built for projects of up to about 2,000 files. Far larger ones are read
+only in part, and [can need several GiB of memory](docs/limitations.md#code-scan). The report
+lists what was not read.
 
 **Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:

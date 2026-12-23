@@ -140,4 +140,7 @@ report names the files where something was cut.
 | Judging all files together | 60 seconds of processor time for each part |
 | One project | 200,000 files and 15 minutes of reading |
 
+BlackScope is built for projects of up to about 2,000 files. Far larger ones are read only in
+part and [can need several GiB of memory](limitations.md#code-scan).
+
 What meets a limit is listed as not read, or read only in part, and the check goes on.
