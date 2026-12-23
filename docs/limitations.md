@@ -80,8 +80,9 @@ This page lists the important limits in one place. Each links to the detail.
   in part, and the report lists what was not read.
 - Memory grows with the project and has no fixed limit for all processes together. Up to about
   2,000 files it is typically less than 1 GiB, but 2,000 generated files took 1.2 GiB. Large
-  projects took 1.3 to 3 GiB. One of about 19,800 files took 4.7 GiB and about four minutes. 7,998 of its files were too complex to finish, and one part of the check
-  did not finish, so all its results were missing. The report says so.
+  projects took 1.3 to 3 GiB. One of about 19,800 files took 4.7 GiB and about four minutes.
+  7,998 of its files were too complex to finish, and one part of the check did not finish, so
+  all its results were missing. The report says so.
 - **On a large project the result depends on how fast the computer is.** Each part of the check
   has a [time limit](check.md#speed-and-limits), and on a slower computer it cuts at another
   place. A weakness behind that place is not reported. Two computers, and even two runs on one,
