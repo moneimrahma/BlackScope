@@ -41,6 +41,8 @@ NOT_READ = "package-not-compared"
 MOST_PACKAGES = 500_000
 MOST_VALUES = 1_500_000  # in all pom.xml files
 MOST_IDS = 5
+# Packages for Python that allow only some versions of each other.
+TOGETHER = ("fastapi", "starlette"), ("flask", "werkzeug")
 
 # What an attacker can do, by weakness number. The first one that fits is named.
 CODE = 94, 95, 77, 78, 88, 434, 502, 829, 913, 1336
@@ -286,6 +288,28 @@ def _way(package):
     return text + (" It comes in other ways too." if more else "")
 
 
+def _family(package):
+    """What packages that are made for each other have in common, or None."""
+    if package.ecosystem == locks.PYPI:
+        return next((names for names in TOGETHER if package.name in names), None)
+    if package.ecosystem != locks.NPM or package.name.startswith("@types/"):
+        return None
+    name = package.name.removeprefix("@").partition("/")[0]
+    return "react" if name == "react-dom" else name
+
+
+def _together(package, names):
+    """Name the others of the family that need an update in the same lock file."""
+    names = [name for name in names[: MOST_IDS + 1] if name != package.name]
+    if not names:
+        return ""
+    return (
+        f" It belongs together with {', '.join(names)}, also in this list. Raise them in "
+        "one step, and start the app before you go on. The tests alone may not show a "
+        "mismatch."
+    )
+
+
 def _note(package, hits, repaired):
     level, parts = hits[0][0][2], []
     if level == MALICIOUS:
@@ -333,7 +357,7 @@ def _question(package, hits):
     return NOT_COMPARED if hits[0][2] == UNSURE else DISAGREE
 
 
-def _weakness(path, package, hits, repaired):
+def _weakness(path, package, hits, repaired, together=""):
     hits = sorted(hits, key=lambda hit: (LEVELS.index(hit[0][2]), hit[0][0]))
     question = _question(package, hits)
     clear = [hit for hit in hits if hit[2] is None]
@@ -353,7 +377,8 @@ def _weakness(path, package, hits, repaired):
         facts=tuple(facts),
         subject=f"{package.name} {package.version}"[:MAX_SUBJECT],
         note=_note(package, hits, repaired)
-        + (f" It is unclear whether {doubtful} more apply." if doubtful else ""),
+        + (f" It is unclear whether {doubtful} more apply." if doubtful else "")
+        + together,
     )
 
 
@@ -436,6 +461,25 @@ def _few(project, files):
 
 
 def _compared(path, lock, known):
+    results, families, stopped = [], {}, False
+    try:
+        results.extend(_affected(lock, known))
+    except TooMuch:
+        stopped = True
+    for package, _, repaired in results:
+        if repaired and package.direct is not False and ordinary(package.name):
+            families.setdefault(_family(package), set()).add(package.name)
+    families.pop(None, None)
+    families = {family: sorted(names) for family, names in families.items()}
+    for package, hits, repaired in results:
+        names = families.get(_family(package), ())
+        together = _together(package, names if package.name in names else ())
+        yield _weakness(path, package, hits, repaired, together)
+    if stopped:
+        raise TooMuch
+
+
+def _affected(lock, known):
     for package in lock.packages:
         advisories = known[package.ecosystem]
         if advisories is None:
@@ -443,8 +487,7 @@ def _compared(path, lock, known):
         if package.ecosystem == locks.NPM and HOLDING.fullmatch(package.version):
             continue
         if hits := advisories.matching(package.name, package.version):
-            repaired = advisories.repaired(package.name, package.version)
-            yield _weakness(path, package, hits, repaired)
+            yield package, hits, advisories.repaired(package.name, package.version)
 
 
 def connect(project):
