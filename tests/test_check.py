@@ -105,7 +105,7 @@ class Checked(Code):
 
 class Records(Checked):
     def test_one_private_record_holds_every_form(self):
-        self.write("a.fictional", "found sql-injection\ncheck missing-sign-in-check\n")
+        self.write("a.fictional", "found secret-in-code\ncheck missing-sign-in-check\n")
         report = self.scan()
         folder = self.root / report["record_id"]
         for path in folder.iterdir():
@@ -291,7 +291,7 @@ class Reading(Checked):
             project.partial("a.fictional", "too-complex")
             return []
 
-        self.write("a.fictional", "found xss\n")
+        self.write("a.fictional", "found secret-in-code\n")
         self.write("Main.java", "class Main {}\n")
         self.detect(
             Lines(),
@@ -443,7 +443,7 @@ class Tracking(Checked):
         self.assertIsNone(self.scan("--track", "new")["tracked_in"])
 
     def test_an_answered_question_is_not_asked_again(self):
-        self.write("a.fictional", "check xss\nfound sql-injection\n")
+        self.write("a.fictional", "check xss\nfound secret-in-code\n")
         key = self.scan("--track", "new")["tracked_in"]
 
         def items():
@@ -455,7 +455,7 @@ class Tracking(Checked):
             self.call("findings", "reject", key, item["id"], *words)
 
         reject("xss")
-        reject("sql-injection")
+        reject("secret-in-code")
         report = self.scan("--track", key)
         text = self.show(report)
         self.assertEqual(report["summary"]["answered"], 1)
@@ -469,7 +469,7 @@ class Tracking(Checked):
         self.assertEqual(sum("suppressions" in r for r in run["results"]), 1)
         self.assertEqual(len(items()), 3)
         self.assertEqual(self.scan("--track", key)["summary"]["answered"], 1)
-        self.write("a.fictional", "check xss\ncheck xss\nfound sql-injection\n")
+        self.write("a.fictional", "check xss\ncheck xss\nfound secret-in-code\n")
         report = self.scan("--track", key)
         self.assertEqual(report["summary"]["answered"], 0)
         self.assertEqual(sum(report["summary"]["to_check"].values()), 2)
@@ -516,13 +516,13 @@ class Tracking(Checked):
         self.assertNotIn("[removed", self.call("findings", "list", key, "--json"))
 
     def test_sarif_names_every_result(self):
-        self.write("a b.fictional", "found sql-injection\ncheck missing-owner-check\n")
+        self.write("a b.fictional", "found secret-in-code\ncheck missing-owner-check\n")
         report = self.scan()
         (run,) = json.loads(self.show(report, "--sarif"))["runs"]
         self.assertEqual(
             [(r["ruleId"], r["level"]) for r in run["results"]],
             [
-                ("sql-injection/found", "error"),
+                ("secret-in-code/found", "error"),
                 ("missing-owner-check/check", "note"),
                 ("cryptography/outdated", "warning"),
             ],
@@ -686,7 +686,25 @@ class Together(Checked):
         (result,) = (r for r in run["results"] if r["ruleId"] == "sql-injection/check")
         self.assertEqual(result["level"], "warning")
 
+    def test_an_app_with_nothing_but_open_points_names_the_worst(self):
+        self.write(
+            "a.fictional",
+            "found sql-injection\nfound sql-injection\nfound open-redirect\n"
+            "found private-data-exposed\n",
+        )
+        report = self.scan()
+        self.assertEqual(sum(report["summary"]["found"].values()), 0)
+        first, second = self.show(report).splitlines()[2:4]
+        self.assertEqual(
+            first, "Found 3 probable weaknesses, please check them: 2 high, 1 medium."
+        )
+        self.assertEqual(
+            second,
+            "1 more point needs an answer from a person. The most serious is high.",
+        )
+
     def test_a_low_point_hides_nothing_serious(self):
+        self.enterContext(patch.object(weakness_scan, "ONE_PLACE", False))
         self.write(
             "a.fictional", "check sql-injection\nfound missing-frame-or-content-rule\n"
         )
