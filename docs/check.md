@@ -27,7 +27,17 @@ confirmation. `show` prints a saved result again. Its ID is the first word of th
 | Debug mode, and unsafe settings for cookies and other sites | Python, JavaScript, TypeScript and settings files. In Go only cookies and other sites |
 | Containers, workflows, database rules and headers | Dockerfiles, Compose, Kubernetes, GitHub Actions, SQL, Firebase and settings of web servers and hosts |
 | Packages with published advisories | [Lock files](dependencies.md), after you downloaded the advisories |
-| Cryptography that is outdated or that a quantum computer could break | [Its own guide](crypto-scan.md) |
+| Cryptography that is outdated or that a quantum computer could break | The same five languages, inside one file only, and settings, certificates and keys. It has [its own guide](crypto-scan.md) |
+
+Some kinds are only ever [questions for a person](#read-the-result), because the code alone
+does not show whether they are meant to be so:
+
+- input that chooses the address of a request the server makes
+- fields that a visitor must not set
+- a check of the sign-in, the role or the owner that seems to be missing
+
+Private data is mostly a question too. It is a problem only if one and the same function
+returns or logs a password hash, a full record of a person or a sign-in token.
 
 It knows the forms it has rules for and misses others. [Known gaps](limitations.md#code-scan)
 are listed.
@@ -50,10 +60,9 @@ place before you change it.
 | `medium` | It needs a sign-in, a special position or a second mistake |
 | `low` | It makes other attacks harder |
 
-A missing check of the sign-in, the owner or the role is a question, because the check can
-stand where BlackScope does not see it. First come the places where other routes ask before
-they touch the same records and this one does not. Without such a route the severity is one
-step lower. A check that is written but never runs is a problem and no question.
+A check of the sign-in, the owner or the role can stand where BlackScope does not see it, so
+its absence is a question. First come the places where other routes ask before they touch the
+same records and this one does not. Without such a route the severity is one step lower. A check that is written but never runs is a problem and no question.
 
 The report states the reason for each severity. There is no score, and no result does not
 mean that nothing is there. Results in test code are counted and listed apart.
