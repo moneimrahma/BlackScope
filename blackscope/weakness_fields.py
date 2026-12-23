@@ -323,6 +323,7 @@ SCRIPT_LOADS = re.compile(
 )
 SERVES = re.compile(
     rb"\.listen\(|NestFactory\.create|uvicorn\.run\(|\bapp\.run\(|createServer\("
+    rb"|\b(?:FastAPI|Flask|express|[Ff]astify)\("
 )
 SAMPLE = re.compile(
     rb"(?i)(?:#|(?<!:)//|/\*|^[ \t]*\*)[^\n]{0,80}?\b(?:(?<!for )examples?(?!\.\w)|sample|deprecated"
