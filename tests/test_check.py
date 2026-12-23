@@ -266,6 +266,52 @@ class Reading(Checked):
         self.assertEqual(plan.partition("CRYPTOGRAPHY,")[0].count("HOW TO TEST"), 5)
         self.assertIn("package-89", plan)
 
+    def test_the_worst_of_many_packages_stands_for_them(self):
+        def connect(project):
+            for name, rated in (("a", "moderate"), ("b", "critical"), ("c", "low")):
+                yield Weakness(
+                    "known-vulnerable-dependency",
+                    "package-lock.json",
+                    1,
+                    "found",
+                    f"This version of the package has a published advisory, rated {rated}",
+                    subject=f"package-{name} 1.0",
+                    facts=(f"advisory-{rated}", "development-only"),
+                )
+
+        self.write("a.fictional", "x")
+        self.detect(Lines(connect=connect))
+        shown = " ".join(self.show(self.scan()).split())
+        self.assertIn("Which: package-b 1.0, package-a 1.0, package-c 1.0", shown)
+        self.assertIn(
+            "Worst: package-b 1.0. This version of the package has a published "
+            "advisory, rated critical",
+            shown,
+        )
+        self.assertNotIn("rated moderate", shown)
+
+    def test_a_version_for_developers_does_not_stand_for_the_app(self):
+        def connect(project):
+            for line, facts in (
+                (1, ("advisory-critical", "development-only")),
+                (2, ("advisory-high",)),
+            ):
+                yield Weakness(
+                    "known-vulnerable-dependency",
+                    "package-lock.json",
+                    line,
+                    "found",
+                    f"This version has a published advisory, {facts[0]}",
+                    subject=f"package-a {line}.0",
+                    facts=facts,
+                )
+
+        self.write("a.fictional", "x")
+        self.detect(Lines(connect=connect))
+        shown = self.show(self.scan())
+        self.assertIn("1. MEDIUM  Update a package with a published advisory", shown)
+        self.assertIn("This version has a published advisory, advisory-high", shown)
+
     def test_results_in_test_code_are_apart(self):
         self.write("tests/a.fictional", "found sql-injection\n")
         report = self.scan()

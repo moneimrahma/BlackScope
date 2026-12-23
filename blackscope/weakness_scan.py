@@ -234,6 +234,21 @@ def entries(found):
     return result
 
 
+def most(results):
+    """As many results as a report holds. Each class gets its share of the places, so
+    that many of one kind cannot push out the few of another."""
+    if len(results) <= MAX_RESULTS:
+        return results
+    seen, turn = Counter(), {}
+    for entry in results:
+        same = entry["test_code"], entry["class"], entry["certainty"]
+        seen[same] += 1
+        turn[entry["id"]] = entry["test_code"], seen[same]
+    kept = sorted(results, key=lambda e: turn[e["id"]])[:MAX_RESULTS]
+    names = {entry["id"] for entry in kept}
+    return [entry for entry in results if entry["id"] in names]
+
+
 def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     walk = Walk(directory, private, registry)
     if left_out:
@@ -269,7 +284,7 @@ def scan(directory, *, private=None, left_out=None, progress=lambda text: None):
     results = entries(found)
     return {
         "complete": walk.complete and not failed and len(results) <= MAX_RESULTS,
-        "entries": results[:MAX_RESULTS],
+        "entries": most(results),
         "not_kept": max(0, len(results) - MAX_RESULTS),
         "failed": failed,
         "files": {

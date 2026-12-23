@@ -310,7 +310,7 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
         outcome.problem(path, reason)
     outcome.count(walk, paths)
     results = weakness_scan.entries(found)
-    kept = results[: weakness_scan.MAX_RESULTS]
+    kept = weakness_scan.most(results)
     outcome.entries.sort(key=lambda e: (e["path"], e["line"], e["column"]))
     only = {}
     for language in languages.values():
