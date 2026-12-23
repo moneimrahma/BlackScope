@@ -9,19 +9,48 @@ places may exist.
 Examined 6 of 7 files of code and settings, and 1 only in part. 1 other file left out on purpose, such as packages and pictures.
 - Packages not checked for known weaknesses in 1 file: nothing says which exact versions are used
 
+YOUR TASK
+
+Fix everything that this text lists, in the project that is open here, from the first step
+to the last. Do not wait between the steps.
+
+- PROBLEMS: the code shows them. Repair every place.
+- PROBABLE WEAKNESSES: first follow the way that is named at the place, line by line. If
+  something on it already stops a harmful input, leave the place as it is and name the file
+  and line that stops it. If nothing does, or if you are not sure, repair it.
+- OPEN QUESTIONS: look for the answer in the code. Give it with the file and line where you
+  found it. If there is no protection, repair the place.
+- Some changes need a yes from the user first. The rules below name them. Leave these places
+  as they are, go on with the others, and ask everything together at the end. Where a rule
+  says stop or wait, it means that place only. Use plain words, because the user may not know
+  about security, and say what you advise.
+
+WHAT MUST NOT HAPPEN
+
+- Do not delete, skip or weaken a test or a check. If a test expects the unsafe behavior, say
+  so and ask.
+- Do not hide anything from the next scan. Do not exclude, move, rename or split code, and do
+  not mark it as generated, as a test or as code of somebody else, so that a place is no
+  longer reported.
+- Do not make up a repair. Use no function, setting or version that you did not find in the
+  installed package or its documentation. Do not call a place repaired if you did not change
+  and test it. If you do not know how, say so.
+- An explanation closes nothing. Either the code changes, or you name the file and line of
+  the protection that is already there.
+
+ORDER OF THE WORK
+
+The name of a file stands for the same step alone, in the folder of the report.
+
+CRYPTOGRAPHY
+8 steps, at the end of this text.
+
 ========================================================================
 CRYPTOGRAPHY, 8 steps
 ========================================================================
 
-FIX PLAN
-
-WHAT THIS TEXT IS
-BlackScope wrote it from fixed rules after reading the code once. It changed
-nothing, ran nothing and tested nothing. This text is about cryptography only, not
-about other weaknesses. 1 of 8 files were skipped and 1 were read only in part.
-Not read, or only in part:
-- 1 neither code nor known settings
-Not all code and settings were read, so more places may exist.
+Do these last. They have rules of their own, and most need a yes from the user first. Ask for
+it together with your other questions.
 
 RULES FOR THE WORK
 
@@ -49,19 +78,7 @@ RULES FOR THE WORK
    program accepts connections and also makes them, test both sides. If something broke,
    repair it or undo the step before you go on. Scan again only after that.
 
-ORDER OF THE WORK
-Do one step, report, and wait before the next. Steps with the same rank are ties,
-so the user picks the order between them.
-1. Turn off TLS versions below 1.2 (rank 1, 1 place)
-2. Replace MD5, SHA-1 and older hashes (rank 1, 2 places)
-3. Use a hybrid post-quantum key exchange in TLS (rank 2, 2 places)
-4. Keep the hybrid first and plan the end of the classical fallback (rank 2, 1 place)
-5. Use a hybrid with ML-KEM for encryption and key agreement in your code (rank 2, 1 place)
-6. Prepare signed tokens with ML-DSA (rank 4, 2 places)
-7. Prepare signatures with ML-DSA (rank 4, 1 place)
-8. Find out what these keys are for (no rank, 1 place)
-
-===== STEP 1: Turn off TLS versions below 1.2 =====
+===== CRYPTOGRAPHY STEP 1: Turn off TLS versions below 1.2 (rank 1) =====
 
 WHAT WAS FOUND
 TLS 1.1 in 1 place in 1 file (JavaScript and TypeScript).
@@ -94,7 +111,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Connect with TLS 1.2 and TLS 1.3 and confirm that both work. Then connect with TLS 1.1 and confirm that it is refused. For a server, with OpenSSL: openssl s_client -connect HOST:443 -tls1_1 -cipher 'DEFAULT:@SECLEVEL=0' must show Cipher is (NONE). For a client, use a test server of your own. Do the same before the change. If the connection was already refused then, this test shows nothing about your change, so also read the setting itself.
 
-===== STEP 2: Replace MD5, SHA-1 and older hashes =====
+===== CRYPTOGRAPHY STEP 2: Replace MD5, SHA-1 and older hashes (rank 1) =====
 
 WHAT WAS FOUND
 MD5 in 2 places in 2 files (JavaScript and TypeScript). 1 of them in test code.
@@ -134,7 +151,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Run the tests that compare stored values. Search for places that still expect 32 or 40 hexadecimal characters.
 
-===== STEP 3: Use a hybrid post-quantum key exchange in TLS =====
+===== CRYPTOGRAPHY STEP 3: Use a hybrid post-quantum key exchange in TLS (rank 2) =====
 
 WHAT WAS FOUND
 ECDH and RSA in 2 places in 1 file (nginx).
@@ -171,7 +188,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Connect with OpenSSL 3.5 or later: openssl s_client -connect HOST:443 must print X25519MLKEM768 as the negotiated group. A connection with X25519 only must still work while you support older partners.
 
-===== STEP 4: Keep the hybrid first and plan the end of the classical fallback =====
+===== CRYPTOGRAPHY STEP 4: Keep the hybrid first and plan the end of the classical fallback (rank 2) =====
 
 WHAT WAS FOUND
 X25519 in 1 place in 1 file (JavaScript and TypeScript).
@@ -204,7 +221,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Connect with a current client and confirm that the hybrid is used. After the removal, confirm that a client with classical methods only is refused.
 
-===== STEP 5: Use a hybrid with ML-KEM for encryption and key agreement in your code =====
+===== CRYPTOGRAPHY STEP 5: Use a hybrid with ML-KEM for encryption and key agreement in your code (rank 2) =====
 
 WHAT WAS FOUND
 RSA in 1 place in 1 file (JavaScript and TypeScript).
@@ -244,7 +261,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Encrypt on one side and decrypt on the other. Change one byte and confirm that it fails. Confirm that nothing writes the old format any more and that old data can still be read until it is converted.
 
-===== STEP 6: Prepare signed tokens with ML-DSA =====
+===== CRYPTOGRAPHY STEP 6: Prepare signed tokens with ML-DSA (rank 4) =====
 
 WHAT WAS FOUND
 RSA in 2 places in 1 file (JavaScript and TypeScript).
@@ -281,7 +298,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Make a real token with your library first. If it refuses the new name, the change is not possible yet. Then check a new token with every party that reads tokens. Confirm that a changed token and a token with another algorithm are refused.
 
-===== STEP 7: Prepare signatures with ML-DSA =====
+===== CRYPTOGRAPHY STEP 7: Prepare signatures with ML-DSA (rank 4) =====
 
 WHAT WAS FOUND
 ECDSA in 1 place in 1 file (Python).
@@ -317,7 +334,7 @@ WHAT MUST NOT HAPPEN
 HOW TO TEST
 Sign and check test data on both sides. Change one byte and confirm that it is refused. Confirm that old signatures are still accepted as long as you planned.
 
-===== STEP 8: Find out what these keys are for =====
+===== CRYPTOGRAPHY STEP 8: Find out what these keys are for (no rank) =====
 
 WHAT WAS FOUND
 EC in 1 place in 1 file (Python).
@@ -349,15 +366,6 @@ WHAT MUST NOT HAPPEN
 
 HOW TO TEST
 Scan again after the code shows the use. If the scan still cannot see it, keep the answer in a findings record. Make it first with blackscope findings init and findings import, as docs/crypto-scan.md shows under Track a fix. The items there have their own IDs, which begin with F-. blackscope findings show FINDINGS_ID ITEM names the file. Then: blackscope findings confirm FINDINGS_ID ITEM --by NAME --reason 'what the key is for' --evidence REFERENCE
-
-WHEN YOU STOP, REPORT
-
-- each place by its ID: changed, not changed and why, or waiting for an answer
-- which tests you ran and what they showed, and what was not tested
-- what the user must still do outside the code
-Run the project's own tests first. Only then scan again. A place that is no longer
-reported is "not present in this scan". That does not prove that the program still works:
-a change that breaks it can make the result disappear too.
 
 SOURCES
 - NIST FIPS 203, ML-KEM. Final, August 2024. https://csrc.nist.gov/pubs/fips/203/final (checked 2026-12-22)
@@ -391,3 +399,25 @@ SOURCES
 - Node.js, Web Crypto. https://nodejs.org/api/webcrypto.html (checked 2026-12-22)
 - Node.js 24, Web Crypto. https://nodejs.org/docs/latest-v24.x/api/webcrypto.html (checked 2026-12-22)
 - Node.js, tls. https://nodejs.org/api/tls.html (checked 2026-12-22)
+
+WHEN EVERYTHING IS DONE
+
+Search the project for the same mistakes at places that are not in the list. Run all tests
+of the project once more. Then report to the user:
+
+- each place by its ID: repaired and how, already protected and by which file and line, or
+  waiting for an answer
+- which tests you ran and what they showed, and what was not tested
+- your questions to the user, and what the user must do outside the code
+
+End your report with this, word for word:
+
+    Now scan again, in a terminal:
+
+        blackscope again --confirm-permission
+
+    It shows what is gone, what is still there and what is new. A result that is gone is
+    not proven to be repaired.
+
+Do not run that command yourself. With it, the user states that this code may be reviewed.
+Do not say that the project is safe now. Neither you nor the scan can know that.

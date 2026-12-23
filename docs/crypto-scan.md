@@ -116,8 +116,9 @@ No model is involved. They do not know your partners, your data or your deadline
 
 ## Use a fix brief
 
-Paste a `brief` file into a coding assistant or give it to a developer. Begin with one
-recommendation, not the whole plan. A brief holds places, what to change, what must not
+Paste a `brief` file into a coding assistant or give it to a developer. The `brief.txt` of
+`blackscope check` is meant to be [pasted as a whole](check.md#fix-it-with-your-coding-assistant).
+With `crypto scan`, begin with one recommendation, not the whole plan. A brief holds places, what to change, what must not
 change, what else must move and how to test it. It holds no line of your code. It tells
 the assistant to ask you before it changes a protocol, stored data, keys or a dependency.
 

@@ -16,7 +16,7 @@ This page lists the important limits in one place. Each links to the detail.
 ## Reviews and reports
 
 - Offline review repeats what you answered. HTTPS mode reads
-  [a few markers from one response](https.md#what-counts-as-evidence). A marker
+  [a few markers from one response](reviews.md#one-https-request). A marker
   that is present may still not work, and a missing one may not matter.
 - A control without a value is unknown. It is not a pass.
 - One asset per review. Comparisons use the times of the records. A change can come
@@ -29,10 +29,11 @@ This page lists the important limits in one place. Each links to the detail.
 ## Code scan
 
 - **It misses weaknesses, and its results can be wrong.** In a
-  [test](../README.md#what-was-measured) with 393 planted weaknesses it missed 141. Of the 252
+  [test](measurements.md#planted-weaknesses) with 393 planted weaknesses it missed 141. Of the 252
   it reported, only 70 stood under "Fix". It reported only 4 of 16 missing checks of the role
   and 10 of 28 missing checks of the sign-in. In the last round on real projects that no builder
   had seen, 21 of 24 results under "Fix" were right, and without settings of containers 3 of 5.
+  On 20 real web apps, with a stricter rule, only 11 of 22 were right.
 - Only what the code shows in one place is called a problem. An input that seems to reach a
   dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
   Real and serious weaknesses stand in all three parts, so read all of them.
@@ -48,9 +49,9 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
-- Debug mode that is switched on in the settings of Django or Flask stands under "Fix" even if
-  another settings file of the same program, or a later line under a condition, switches it off.
-  In Flask, this holds for any later line. If it is off on the live server, the result is wrong.
+- Debug mode that is switched on in the settings of Django or Flask is only a question if a later
+  line or another file of the same program sets it too. If something else switches it off, such as
+  a file that the live server alone has, it stands under "Fix" and the result is wrong.
 - Two settings of containers stand under "Fix" although something outside can change them: a
   container that runs as root, even if Terraform or `docker run --user` sets another user, and
   an open port of a database, even if a second Compose file closes it again. Check what the live
@@ -61,11 +62,9 @@ This page lists the important limits in one place. Each links to the detail.
   `SameSite=Strict` and the API signs in by a header. Then other sites gain little from it.
 - A check of certificates that is off only when a command is called with a word such as `test`
   stands under "Fix" too.
-- `curl -k` in a shell script is not reported. In a Dockerfile or a GitHub workflow it is not
-  reported if `--resolve` or a `Host` header names this computer, although the call goes to
-  another one.
-- A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
-  questions and probable weaknesses can be missing, even an injection. The report then says that
+- `curl -k` in a shell script is not reported, only in a Dockerfile or a GitHub workflow.
+- A report keeps at most 10,000 results. In a project with more, each kind gets a share of the
+  places, so that many of one kind cannot push out the few of another. The report then says that
   it is incomplete and how many results it did not keep, but not of which kind. Fix what it
   lists and check again.
 - Input that is stored first and used by a later request is not followed.
@@ -76,11 +75,11 @@ This page lists the important limits in one place. Each links to the detail.
 - Folders named like a lesson, such as `lesson-03` or `day13`, count as samples when secrets and
   unsafe settings are judged. Terraform and other cloud settings are not read.
 - If the copy of the advisories on your computer is damaged, packages can count as having no
-  advisory. If in doubt, [download it again](dependencies.md#get-the-advisories-first).
+  advisory. If in doubt, [download it again](check.md#packages-with-known-advisories).
 - An advisory is about a package. Whether your code uses the weak part is [not
-  checked](dependencies.md#what-a-result-means).
+  checked](check.md#packages-with-known-advisories).
 - It misses most uses of cryptography that go through a project's own classes, constants or
-  files. In [real public projects](../README.md#what-was-measured) it found 0 of 41 uses in
+  files. In [real public projects](measurements.md#cryptography) it found 0 of 41 uses in
   Python that a quantum computer could break, 40 of them in one project. A short report proves
   nothing.
 - [What is not found](crypto-scan.md#what-is-not-found) and
@@ -153,7 +152,7 @@ This page lists the important limits in one place. Each links to the detail.
 ## Local advice
 
 - No model is included. For `explain`, tests use a scripted stand-in for the
-  [service](prompt-injection-defenses.md#optional-local-selection), not a model.
+  [service](architecture.md#optional-advice), not a model.
 - BlackScope cannot check that the service is offline or forgets what it was sent.
 - [Suggestions for findings](findings.md#decide-what-to-look-at-next) use fixed rules
   and trust the severity a source reported. "Nothing flagged" does not make a claim true.
@@ -161,14 +160,14 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## GitHub repositories
 
-- Only github.com over HTTPS, one state of the files, within [limits](github.md#what-is-downloaded).
+- Only github.com over HTTPS, one state of the files, within [limits](check.md#check-a-github-repository).
   Submodules, Git LFS content, links and files over 1 MiB
   are counted, not checked. Lists of packages are read up to 32 MiB.
 - BlackScope relies on the installed git and cannot check what git's login helpers do.
 - Tests replace git's network part with a local stand-in. One real download, of
   BlackScope itself, was compared with a clone and was the same.
 - After `kill -9` or a power failure, the temporary copy stays until you remove it.
-  [`status` names it](github.md#why-the-repository-cannot-act-on-your-computer), but not if
+  [`status` names it](check.md#check-a-github-repository), but not if
   it is in a `TMPDIR` that is no longer set.
 
 ## Private data
@@ -200,15 +199,15 @@ This page lists the important limits in one place. Each links to the detail.
 
 - HTTPS collection is tested with local sockets and made-up DNS answers. Public DNS,
   routing and real servers are not.
-- The [findings evaluation](evaluation.md#results) had no misses, but the same AI
+- The [findings evaluation](../evaluation/README.md#imported-findings) had no misses, but the same AI
   model wrote the cases and the code, no person labeled them, and the set is now
   public. It measures handling of imported findings, not finding them. Its 45 of 45
-  removed secrets need the [harder reviews](capabilities.md#how-far-redaction-goes)
+  removed secrets need the [harder reviews](measurements.md#how-far-redaction-goes)
   beside them, where some stayed.
-- The [evaluation of the code scan](quantum-evaluation.md#limits) uses fictional code by the
+- The [evaluation of the code scan](../evaluation/README.md#cryptography) uses fictional code by the
   same AI model that wrote the scanner. Its 190 of 198 needs the
-  [results on real projects](../README.md#what-was-measured) beside it.
-- The [benchmark](benchmark.md) is a regression check on fictional cases.
+  [results on real projects](measurements.md#cryptography) beside it.
+- The [benchmark](../evaluation/README.md#regression-benchmark) is a regression check on fictional cases.
 - Nobody has timed a person on the ten-minute demo, or watched a newcomer use it.
 - CI scans the current commit for secrets, not the history. The advisory check
   covers pinned Python tools, not Python, OpenSSL or the operating system.

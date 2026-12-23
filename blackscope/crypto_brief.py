@@ -203,6 +203,15 @@ def _rank(recommendation):
     return f"rank {order}" if order < 5 else "no rank"
 
 
+def steps(report):
+    """Return (title, text of the task) for a plan that has more than cryptography."""
+    items = {item["id"]: item for item in report["items"]}
+    return [
+        (f"{one['title']} ({_rank(one)})", _task(one, items, MOST_IN_PLAN))
+        for one in report["recommendations"]
+    ]
+
+
 def briefs(report):
     """Return {file name: text}: the whole plan, and one text for each recommendation."""
     items = {item["id"]: item for item in report["items"]}

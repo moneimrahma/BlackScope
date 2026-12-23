@@ -18,9 +18,14 @@ Not read, or not judged:
 
 Private files, for you only:
   Report:       ~/.blackscope/00000000000000000000000000000001/check-report.md
-  Fix brief:    ~/.blackscope/00000000000000000000000000000001/brief.txt
-                Give it to your developer or paste it into your coding assistant.
   Delete later: blackscope retention 00000000000000000000000000000001
 
 These are observations, not confirmed vulnerabilities. Nothing found does not mean
 that nothing is there.
+
+Next step:
+  1. Open your project in Claude Code, Cursor or another assistant and paste in what this prints:
+       blackscope paste
+     It asks to fix everything. Also in ~/.blackscope/00000000000000000000000000000001/brief.txt
+  2. When your assistant is done, check again. This shows what is gone, still there or new:
+       blackscope again --confirm-permission

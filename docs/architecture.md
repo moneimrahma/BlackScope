@@ -173,9 +173,10 @@ who may read which order. That tests this application only. It does not show tha
 | Duplicates, evidence checks, states | `findings_dedup`, `findings_checks`, `findings_state` |
 | Findings history and exports | `findings_store`, `findings_export` |
 | Suggestions by fixed rules, output | `findings_triage`, `findings_suggest` |
-| `check`, `show` and the `crypto` commands | `check`, `crypto_cli` |
+| `check`, `paste`, `again`, `show` and the `crypto` commands | `check`, `crypto_cli` |
 | One walk for all analyzers, on several processes | `code_scan`, `workers` |
 | The one result: report, summary, SARIF, findings file, fix briefs | `check_report`, `check_brief` |
+| Compare with the last check: find lines again, sort the results, show them | `check_marks`, `check_again`, `check_compared` |
 | Read a directory without following links | `crypto_walk` |
 | Choose the reader for a file, build the report | `crypto_registry`, `crypto_scan`, `crypto_report` |
 | Names of algorithms and their classes | `crypto_catalog` |
@@ -229,6 +230,7 @@ as noted.
 | `findings.json`, `.md`, `.sarif` | Exports. Replaced by the next export |
 | `check-report.json`, `.md`, `check-findings.json`, `brief*.txt` | A check of code, its findings file and fix briefs |
 | `crypto-report.json`, `.md`, `crypto-findings.json`, `brief*.txt` | The same from `crypto scan`, and from `check` before 0.5 |
+| `check-state.json` | What the next check needs: names of files, 16 bits for each line, what was not read, versions of the rules and advisories |
 | `scan-receipt.json` | The hashes of those files |
 | `revoked.json` | Withdrawal. Blocks everything except inspection and deletion |
 | `.retired` | Deletion began. The ID cannot be used again |

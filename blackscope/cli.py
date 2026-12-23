@@ -33,6 +33,8 @@ from .storage import WRITTEN
 # A record ID argument must be called id, so that refusals and hints can use it.
 EXTENSIONS = (
     ("Check your own code", "check", check.register),
+    ("Check your own code", "paste", check.register_paste),
+    ("Check your own code", "again", check.register_again),
     ("Check your own code", "show", check.register_show),
     ("Check your own code", "crypto", crypto_cli.register),
     ("Check your own code", "advisories", dependency_data.register),
@@ -544,8 +546,8 @@ def parse(argv):
         [("Check your own code", own), *GROUPS, *extensions.items()],
         commands.choices,
         "ID is the 32-character record ID that init prints. status lists them.\n"
-        "Nothing contacts a network except collect, advisories update, and check when\n"
-        "you give it a repository address. Each needs its own confirmation first.\n"
+        "Nothing contacts a network except collect, advisories update, and check and again\n"
+        "for a repository address. Each needs its own confirmation first.\n"
         "More on one command: blackscope COMMAND --help\n",
     )
     return parser.parse_args(argv)
@@ -580,6 +582,8 @@ def hint(args):
         "explain",
         "compare",
         "check",
+        "again",
+        "paste",
         "show",
         "crypto",
     ):
