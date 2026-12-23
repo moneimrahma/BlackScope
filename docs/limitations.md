@@ -74,6 +74,9 @@ This page lists the important limits in one place. Each links to the detail.
 - Of many routes that seem to lack the same check, the first three stand for the rest.
 - Text written into a page, names in an archive and the path of a request as a file name
   are asked too. On projects that were new to the scan, too many of these were harmless.
+- What stands in a function that nothing uses, in a folder that no program of the project
+  imports, or behind a check for administrators is a question as well. So are numbers of
+  `math/rand` that begin at a random place, which they do since Go 1.22.
 - Files marked `//go:build ignore`, and folders named like tests that the app does not
   import, are left out. What is found in a folder with examples is a question.
 
