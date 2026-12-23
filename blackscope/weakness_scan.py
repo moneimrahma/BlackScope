@@ -1,6 +1,7 @@
 """Look for weaknesses in one directory: read each file, then judge all together."""
 
 from collections import Counter
+from dataclasses import replace
 from hashlib import sha256
 
 from . import crypto_registry, stopping, weakness_code, weakness_flow, weakness_names
@@ -8,11 +9,45 @@ from . import weakness_registry as registry
 from .crypto_analysis import PROBLEMS as REASONS
 from .crypto_scan import is_test
 from .crypto_walk import Walk
-from .weakness import FOUND, PROBLEMS, RULES, File, Weakness
+from .weakness import CHECK, FOUND, PROBLEMS, RULES, File, Weakness
 
 CONNECT_SECONDS = 60
 MAX_RESULTS = 10_000
 MAX_SAME = 200  # of one class in one file
+# On projects that were never seen before, results that rest on following a value or on a
+# check that is missing were right too rarely. So they are asked, whatever a detector says.
+ONE_PLACE = True
+SURE = frozenset(
+    (
+        "secret-in-code",
+        "open-database-rules",
+        "unsafe-transport",
+        "unsafe-cookie-or-cors",
+        "debug-in-production",
+        "unsafe-container",
+        "unsafe-workflow",
+        "known-vulnerable-dependency",
+    )
+)
+TOKENS = "unverified-token-or-webhook"
+SWITCHED_OFF = ("token-check-switched-off", "token-algorithm-none")
+INPUT = (
+    "The input seems to reach this call without a check. Does something stop it that "
+    "the scan did not see?"
+)
+GUARDED = "Does something in front of this code decide who may do this?"
+ASKED = {
+    "missing-sign-in-check": GUARDED,
+    "missing-role-check": GUARDED,
+    "missing-owner-check": GUARDED,
+    TOKENS: "Does something check the signature before the app believes this?",
+    "missing-frame-or-content-rule": "Does the server in front of this app set that rule?",
+    "spoofable-or-shared-client-address": "Does this address really belong to one visitor?",
+    "weak-random": "Is this value a secret, or does it only have to be different each time?",
+    "client-decides": "May the visitor choose this value?",
+    "unsafe-upload": "Does something else limit what may be uploaded here?",
+    "private-data-exposed": "May everybody who gets to see this see all of it?",
+}
 
 
 class Project:
@@ -141,6 +176,16 @@ def fewer(project, found):
     return kept
 
 
+def settled(entry):
+    """Only what the code shows in one place is called found."""
+    if not ONE_PLACE or entry.certainty != FOUND or entry.rule in SURE:
+        return entry
+    if entry.rule == TOKENS and (entry.api or "").endswith(SWITCHED_OFF):
+        return entry
+    question = ASKED.get(entry.rule, INPUT)
+    return replace(entry, certainty=CHECK, question=question)
+
+
 def order(entry):
     return (
         is_test(entry.path),
@@ -155,7 +200,8 @@ def order(entry):
 def entries(found):
     """Results in the report's form, with IDs that last. Severity is added later."""
     seen, result = {}, []
-    unique = {(w.rule, w.path, w.line, w.column, w.subject): w for w in reversed(found)}
+    found = map(settled, reversed(found))
+    unique = {(w.rule, w.path, w.line, w.column, w.subject): w for w in found}
     for entry in sorted(unique.values(), key=order):
         same = entry.rule, entry.path, entry.subject or "", entry.key
         seen[same] = seen.get(same, 0) + 1

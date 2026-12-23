@@ -11,6 +11,7 @@ from unittest import mock
 
 from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness import FOUND, Weakness
+from tests.apart import setUpModule  # noqa: F401
 
 SHOP = r"""import os
 import re

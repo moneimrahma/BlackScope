@@ -1,5 +1,6 @@
 import unittest
 
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 
 WEB = "import org.springframework.web.bind.annotation.*;\n"

@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from blackscope import weakness_flow, weakness_java_flow
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 
 WEB = "package shop.web;\nimport org.springframework.web.bind.annotation.*;\n"

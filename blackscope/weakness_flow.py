@@ -142,8 +142,8 @@ PERMITTED = (
 )
 STORED = "Who can write this record? If it is not only you, check or escape the value."
 ADMIN = (
-    "Only administrators seem to get here. May each of them reach every address, file or "
-    "command of this server?"
+    "The scan saw a check of a role on the way here. Whom does it let in, and may each of "
+    "them reach every address, file or command of this server?"
 )
 # What is often made for administrators on purpose, such as the address of a server.
 ADMIN_MAY = frozenset(("ssrf", "path-traversal", "code-injection"))
@@ -643,7 +643,7 @@ class Flow:
     @staticmethod
     def grouped(found):
         """One question for each stored value, check or library that is not known, one
-        for all that only administrators reach and one for all that the time ended for."""
+        for all behind a check of a role and one for all that the time ended for."""
         kept, same, late = [], defaultdict(list), []
         for one in found:
             key = one.rule, one.subject, one.question
@@ -1917,7 +1917,10 @@ class Flow:
         return self.of_heirs(unit.owner or kind, name, found) or [found]
 
     def language_of(self, kind):
-        return self.rules[self.files[kind[0]].language]
+        facts = self.files.get(
+            kind[0]
+        )  # not there for a test file that starts no server
+        return self.rules[facts.language if facts else weakness_code.language(kind[0])]
 
     def of_heirs(self, kind, name, found=None):
         """The methods of this name in the classes that are based on a class."""
@@ -1960,8 +1963,10 @@ class Flow:
         for aim in site.aims:
             if aim.path is None:
                 found["name", aim.name] = None
-            elif (number := self.files[aim.path].names.get(aim.name)) is not None:
-                found["unit", (aim.path, number)] = None
+            elif aim.path in self.files:
+                number = self.files[aim.path].names.get(aim.name)
+                if number is not None:
+                    found["unit", (aim.path, number)] = None
         if site.aims:
             return [*found.items()]
         plain = tuple((*e[:5], NOTHING) for e in site.func)

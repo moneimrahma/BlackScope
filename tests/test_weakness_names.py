@@ -3,6 +3,7 @@ import unittest
 from blackscope import weakness_code, weakness_names
 from blackscope.weakness import File
 from blackscope.weakness_code import Compare, Decorated, Element, Logic, Tagged
+from tests.apart import setUpModule  # noqa: F401
 
 
 def project(files):

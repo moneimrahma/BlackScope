@@ -391,7 +391,9 @@ def severity(entry):
     """Return (high, medium or low, the reason in one sentence)."""
     level, reason = _severity(entry)
     asks = entry["certainty"] == CHECK and entry["class"] in MISSING_CHECKS
-    if not asks or "development-only" in entry["facts"]:
+    # A check that is written and never runs is a mistake, whoever else asks.
+    ignored = (entry["api"] or "").endswith("check-without-effect")
+    if not asks or ignored or "development-only" in entry["facts"]:
         return level, reason
     if OTHERS_ASK in entry["facts"]:
         return level, "Other routes ask before they touch the same records."
