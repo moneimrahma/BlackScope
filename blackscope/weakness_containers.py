@@ -12,6 +12,7 @@ from .weakness_spots import (
     Spot,
     development_server,
     for_development,
+    mark_of,
     real_value,
     secret_name,
     shell,
@@ -490,7 +491,9 @@ def _service(path, service):
             # Tests often start the app with a made-up key.
             certainty = CHECK if dev else FOUND
             reason = "development-file" if dev else "code-readers"
-            yield Spot("secret-in-settings", *_place(place), certainty, reason)
+            spot = Spot("secret-in-settings", *_place(place), certainty, reason)
+            spot.mark = mark_of(value)
+            yield spot
     for name in ("command", "entrypoint"):
         for entry in listed(service.get(name)):
             yield from _sandbox(
