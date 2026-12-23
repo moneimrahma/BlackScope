@@ -1855,10 +1855,6 @@ def oqs_start(asked):
     by_text(catalog.post_quantum, 0, purpose)(asked)
 
 
-def pss_or_hash(asked):
-    hashes(asked, asked.value(0))
-
-
 def dsa_parameters(asked):
     """dsa.GenerateParameters(&params, rand.Reader, dsa.L1024N160)"""
     sizes = [
