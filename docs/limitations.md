@@ -37,6 +37,15 @@ This page lists the important limits in one place. Each links to the detail.
   can stand where the scan does not see it. If a check cannot be understood, or nothing shows who
   owns a record, the scan stays silent. tRPC, GraphQL, websockets, Remix and SvelteKit are not
   covered here.
+- Whether a record is tied to its owner is judged only in simple forms for Supabase queries and
+  for FastAPI with SQLAlchemy. If the report does not name such a route, it can still be open.
+- A Supabase rule that lets people change their own row is not checked for columns that they must
+  not change, such as `is_admin`.
+- A webhook whose address is put together from two places, such as a router and the file that
+  mounts it, can be asked about as a missing sign-in. It needs a check of the signature, not a
+  sign-in.
+- `Math.random()` for a session ID or an invitation code is reported in some forms only, for
+  example if the name of the variable says what the value is for.
 - Requests of the server to an address from the input, and fields that a visitor must not set,
   are always asked too, and private data [mostly](check.md#what-it-looks-for). A real problem of
   these kinds stands among the questions, so read those as well.
