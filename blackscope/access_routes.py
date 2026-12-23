@@ -229,7 +229,7 @@ SHAPE = re.compile("(?:Model|Generic|API|Api)?View(?:Set)?$|Resource$")
 WIRING = frozenset((*VERBS, "use", "register", "addHook", "route"))
 PLACED = frozenset(
     "include_router register_blueprint before_request before_app_request add_url_rule "
-    "add_resource register add_router".split()
+    "add_resource register add_router add_middleware".split()
 )
 WORD = re.compile(rb"[A-Za-z_]\w+")
 USED = re.compile(rb"([A-Za-z_]\w+)(\s?\()?")
@@ -1765,6 +1765,17 @@ class App:
             given[name] = chosen(name)
         return given
 
+    def turns_away(self, function):
+        """Whether it answers with 401 or 403, and not only when a request is too long."""
+        return any(
+            getattr(node, "value", 0) in (401, 403)
+            if isinstance(node, Const)
+            else re.search(
+                "40[13]|(?i:unauth|forbid|denied)", getattr(node, "name", 0) or ""
+            )
+            for node in self.every([function])
+        )
+
     def python_call(self, unit, node, names, around):
         name, args = last(node), node.args
         base = node.func.base if isinstance(node.func, Attr) else None
@@ -1809,6 +1820,14 @@ class App:
                 self.flask_all.append(value)
             else:
                 self.events.setdefault(key, []).append(((0, 0), "", [value]))
+        elif name == "add_middleware" and args:
+            gate = self.quiet(args[0], names)
+            for method in ("dispatch", "__call__"):
+                if isinstance(gate.made, Class) and self.has(gate.made, method):
+                    gate = self.flow.of_class(replace(gate, kind="object"), method)
+                    if self.turns_away(gate.made):
+                        self.fastapi_all.append(replace(gate, path=(last(args[0]),)))
+                    break
         elif name == "add_url_rule":
             view = node.named.get("view_func") or (args[2] if len(args) > 2 else None)
             pattern = text_of(args[0]) if args else ""

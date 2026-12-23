@@ -362,8 +362,9 @@ def _worth(facts, operation, level, asked, most):
         return operation.by_request
     if operation.kind == CREATE:
         # Orders, messages and accounts of people who are not signed in are common.
-        return own and asked and not signs_up(facts)
-    return bool(operation.by_request or level or operation.kind != UPDATE)
+        return False
+    # Nobody chooses what is changed, and nothing says that it is private.
+    return bool(operation.by_request or level or operation.kind in (PROGRAM, FILE))
 
 
 def _sign_in(facts, owned, has_sign_in, near, guarded):
