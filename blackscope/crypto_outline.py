@@ -37,7 +37,6 @@ from .crypto_flow import (
 
 # Methods that every object of a class runs.
 MAKERS = ("__init__", "__new__", "__post_init__", "constructor")
-MAX_WORD = 200
 
 # Whether crypto_project follows cryptography from file to file. That takes many times as
 # long in some projects, also in small ones, so each file is followed alone for now.
