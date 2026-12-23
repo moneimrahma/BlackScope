@@ -603,7 +603,13 @@ class Hidden(Loop):
         self.write("a.py", f'MAIL_API_KEY = "{value}"\n')
         self.assertEqual(len(self.scan()["items"]), 1)
         self.write("a.py", "end = 1\n")
-        for name, content in (("new.py", LARGE), ("start.sh", LARGE)):
+        wide = f'$key = "{value}"\n'.encode("utf-16")
+        for name, content in (
+            ("new.py", LARGE),
+            ("start.sh", LARGE),
+            ("deploy.ps1", wide),
+            ("app.py", f'def broken(:\nMAIL_API_KEY = "{value}"\n'),
+        ):
             self.write(name, content)
             for _ in range(2):
                 report = self.again()
@@ -611,14 +617,19 @@ class Hidden(Loop):
                 self.assertNotIn("Nothing is left", self.show(report))
             (self.code / name).unlink()
 
-    def test_a_key_is_looked_for_in_broken_code_too(self):
-        self.write("a.fictional", SECRET + "end\n")
+    def test_a_key_is_looked_for_in_any_language(self):
+        self.detect(*REAL)
+        value = "fk_live_" + "9fQ2xLr7Tn4VbW8sKd3Zp6Yh"
+        line = f'MAIL_API_KEY = "{value}"\n'
+        self.write("a.py", line)
         self.scan()
-        self.write("a.fictional", "end\n")
-        self.write("app.py", "def broken(:\n")
+        self.write("a.py", "end = 1\n")
+        self.write("app.kt", "val a = 1\n")
         report = self.again()
         self.assertFalse(report["complete"])
         self.assertEqual(self.counts(report), (0, 0, 0, 1))
+        self.write("app.kt", "val a = 1\n" + line)
+        self.assertEqual(self.counts(self.again()), (1, 0, 0, 0))
 
     def test_code_that_moved_while_a_part_failed_is_not_gone(self):
         def broken(project):
