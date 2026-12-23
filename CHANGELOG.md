@@ -17,8 +17,9 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   and unsafe settings of the app, containers, workflows and databases. It follows input from
   file to file in Python, JavaScript, TypeScript, Go and Java. Only what the code
   shows in one place is called a problem. An input that seems to reach a dangerous call is
-  probably a weakness, and the rest is a question. [Results on real public
-  projects](README.md#what-was-measured) show how often it is wrong.
+  probably a weakness, and the rest is a question. The README says [what was
+  measured](README.md#what-was-measured), the [limitations](docs/limitations.md#code-scan) name
+  known mistakes, and a [comparison](docs/comparison.md) shows other scanners beside it.
 - A fix brief for each recommendation of the check, with an example for common frameworks.
 - `check` compares the versions in [lock files](docs/dependencies.md) with published
   advisories that `blackscope advisories update` keeps on your computer. The report says how

@@ -28,11 +28,11 @@ This page lists the important limits in one place. Each links to the detail.
 
 ## Code scan
 
-<!-- final figures of 0.5: accuracy -->
-- Results can be wrong. On [public projects](../README.md#what-was-measured), an earlier state of
-  0.5 reported 48 problems. 12 were wrong and 6 unclear. Of the 17 that follow input through the
-  code, 10 were wrong. How much is missed was not measured.
-<!-- end of final figures -->
+- **It misses weaknesses, and its results can be wrong.** In a
+  [test](../README.md#what-was-measured) with 393 planted weaknesses it missed 141. Of the 252
+  it reported, only 70 stood under "Fix". It reported only 4 of 16 missing checks of the role
+  and 10 of 28 missing checks of the sign-in. In the last round on real projects that no builder
+  had seen, 21 of 24 results under "Fix" were right, and without settings of containers 3 of 5.
 - Only what the code shows in one place is called a problem. An input that seems to reach a
   dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
   Real and serious weaknesses stand in all three parts, so read all of them.
@@ -48,6 +48,26 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
+- Debug mode that is switched on in the settings of Django or Flask stands under "Fix" even if
+  another settings file of the same program, or a later line under a condition, switches it off.
+  In Flask, this holds for any later line. If it is off on the live server, the result is wrong.
+- Two settings of containers stand under "Fix" although something outside can change them: a
+  container that runs as root, even if Terraform or `docker run --user` sets another user, and
+  an open port of a database, even if a second Compose file closes it again. Check what the live
+  server really uses.
+- An image counts as running as root although its start program gives up those rights, if it does
+  so in a way that the scan does not know, for example in Python.
+- CORS that is open to every site with cookies stands under "Fix" even if the cookies are
+  `SameSite=Strict` and the API signs in by a header. Then other sites gain little from it.
+- A check of certificates that is off only when a command is called with a word such as `test`
+  stands under "Fix" too.
+- `curl -k` in a shell script is not reported. In a Dockerfile or a GitHub workflow it is not
+  reported if `--resolve` or a `Host` header names this computer, although the call goes to
+  another one.
+- A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
+  questions and probable weaknesses can be missing, even an injection. The report then says that
+  it is incomplete and how many results it did not keep, but not of which kind. Fix what it
+  lists and check again.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
@@ -55,6 +75,8 @@ This page lists the important limits in one place. Each links to the detail.
   list what is left out there.
 - Folders named like a lesson, such as `lesson-03` or `day13`, count as samples when secrets and
   unsafe settings are judged. Terraform and other cloud settings are not read.
+- If the copy of the advisories on your computer is damaged, packages can count as having no
+  advisory. If in doubt, [download it again](dependencies.md#get-the-advisories-first).
 - An advisory is about a package. Whether your code uses the weak part is [not
   checked](dependencies.md#what-a-result-means).
 - It misses most uses of cryptography that go through a project's own classes, constants or
@@ -65,13 +87,20 @@ This page lists the important limits in one place. Each links to the detail.
   [when a value is read wrongly](crypto-scan.md#when-a-value-is-read-wrongly) list the known gaps.
 - It reads what the code names. It does not check whether the cryptography is used correctly
   or whether a fix works.
-- **A large project may not be read to the end.** What did not fit is listed as `too-complex`,
-  and a weakness there is not reported.
+- **BlackScope is built for projects of up to about 2,000 files.** Far larger ones are read only
+  in part, and the report lists what was not read.
+- Memory grows with the project and has no fixed limit for all processes together. Up to about
+  2,000 files it is typically less than 1 GiB, but 2,000 generated files took 1.2 GiB. Large
+  projects took 1.3 to 3 GiB. One of about 19,800 files took 4.7 GiB and about four minutes.
+  7,998 of its files were too complex to finish, and one part of the check did not finish, so
+  all its results were missing. The report says so.
+- **On a large project the result depends on how fast the computer is.** Each part of the check
+  has a [time limit](check.md#speed-and-limits), and on a slower computer it cuts at another
+  place. A weakness behind that place is not reported. Two computers, and even two runs on one,
+  can then give different results. The report names the files that were cut as `too-complex`.
 - One file may take about 20 seconds of processor time and 1 GiB of memory. BlackScope then
-  gives up on it, lists it as `too-complex` and goes on. **A slow computer can give up on a
-  file that a fast one reads**, so two reports on the same code can differ. On projects
-  with thousands of files this [also happens between two runs](check.md#speed-and-limits) on one
-  computer. A file of 1 MiB that was written to be slow took up to 20 seconds.
+  gives up on it, lists it as `too-complex` too and goes on. A file of 1 MiB that was written to
+  be slow took up to 20 seconds.
 - Python cannot stop in the middle of one of its own steps, such as reading the syntax of a
   Python file. One step can go beyond these limits before BlackScope notices.
 - A scan ends after 15 minutes and counts the rest as skipped. The file it is reading then

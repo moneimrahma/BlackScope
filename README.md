@@ -10,9 +10,9 @@ anywhere.
 It is a command-line tool that does three jobs, privately and offline:
 
 1. **Checks your code.** [`blackscope check`](docs/check.md) follows what a visitor sends
-   to the places where it can do harm, and looks at cryptography. It puts the most serious
-   problems first, says how to fix them, and writes a brief for your developer or coding
-   assistant.
+   to the places where it can do harm, and looks at settings, packages and cryptography. It
+   says what to fix, what is probably a weakness and what only you can answer, the most
+   serious first, and writes a brief for your developer or coding assistant.
 2. **Reviews a security configuration.** It takes the settings you or a permitted
    check recorded, such as HTTPS, browser headers and cookies, and writes a private
    report: what is missing, why it may matter, what to do first and what is unknown.
@@ -105,27 +105,68 @@ your code is safe: no result means that nothing known was seen in the files it r
 
 ### What was measured
 
-<!-- final figures of 0.5: accuracy, time and memory -->
-**Weaknesses of web applications.** An earlier state of 0.5, commit `e829613`, read eight public
-projects of 102 to 7,741 files. One AI reader looked at all 48 problems it reported outside test
-code:
+**Weaknesses, on real code.** In each round, the check read public projects that no builder had
+seen. What it listed under "Fix" was then read at its place:
 
-| Reported problems | Right | Wrong | Unclear |
-| --- | ---: | ---: | ---: |
-| Input that reaches a redirect, a database, a request or a page: 17 | 5 | 10 | 2 |
-| Everything else, such as missing checks, private data, workflows and containers: 31 | 25 | 2 | 4 |
+| Round | Commit | Right under "Fix" | Without container settings |
+| --- | --- | --- | --- |
+| 1 | `159bc52` | 74 of 150, weighted 55 percent | 65 of 138 |
+| 2 | `5525060` | 72 of 91, 79 percent | 41 of 57 |
+| 3 | `578802b` | 57 of 86, 66 percent | 31 of 60 |
+| 4 | `9c0f8be` | 40 of 42, 95 percent (39 with a stricter reading of one result) | 12 of 14 |
+| 5 | `9c0f8be` | 38 of 50, 76 percent | 10 of 22 |
+| 6 | `a1f49c7` | 21 of 24, 88 percent | 3 of 5 |
 
-Many of the right ones are small, such as a database port that is open in a file for
-development. The rules were improved on these same projects, so expect less from your own
-code. How much the check misses was not measured, and nobody judged the 60 questions it asked.
-Many rules changed after this commit. An input that seems to reach a dangerous place is no longer
-called a problem, but probably a weakness that you must check. Read each result at its place
-before you act on it.
+The goal, set before round 6, was 90 percent. **Round 6 narrowly missed it.** Its 24 results came
+from 16 of 40 projects. So few results say little: the true share may lie anywhere between 71
+and 100 percent. Of 60 questions read in that round, 23 were worth asking.
 
-It took 0.5 seconds for the smallest project and up to two minutes for those with thousands
-of files, [with up to 1.1 GiB of memory](docs/capabilities.md#measured-time-and-memory). In one
-large project, a third of the files was too complex to finish. The report counts them.
-<!-- end of final figures -->
+After round 3, "Fix" was narrowed to what the code shows in one place. Since then, 99 of 116
+results were right, 85 percent. Most of them, 75, were settings of containers, and 74 of those
+were right. Of the other 41, only 25 were, so read those with more care. Adding up these three
+rounds was not planned beforehand.
+
+An open database port counts as right here even in a file that is only for development, a test or
+a demo. Counted as wrong there, at most 59 of the 75 settings of containers were right, because 3
+of the 59 are unclear. Of all 116 results it is then at most 84, 72 percent.
+
+In round 1, 150 of 384 results were read: 63 were wrong and 13 stayed undecided. The 55 percent
+take into account how often each kind of result came up. In round 5, one mistake made 9 of the
+12 wrong results. It was repaired before round 6. The reader was the same AI model that wrote
+the scanner, and no person checked it.
+
+**Compared with other scanners.** On published weaknesses of real projects, BlackScope does not
+beat Opengrep: of 111 in Python and JavaScript, each reported 21, and BlackScope missed the
+other 90. A second run gave 23 and 21, because the computer was faster. Only 5 are the same. For
+workflows, zizmor is clearly better.
+
+On 20 real web apps, 11 of 40 results of BlackScope were right, counting the questions too, and at
+most 2 of 40 of each other tool. Of the 22 results under "Fix", **only half were right there**: 11
+of 17 container settings and none of the other five. After the repair it was 11 of 21. That is
+worse than in the rounds above, mostly because open database ports in files for development
+count as wrong here. The [comparison](docs/comparison.md) has all tools, figures and limits.
+
+**Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
+harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)
+and missed 141. Only 70 of the 252 stood under "Fix". The other 182 were something to check. The
+252 include 21 of 22 packages with a known weakness. The check also reported 6 of the harmless
+places. After the repair, at `a1f49c7`, it reported the same places, but three open database
+tables moved from "Fix" to the questions, which makes 67 and 185. It was weakest here:
+
+| Kind | Reported |
+| --- | --- |
+| A check of the role is missing | 4 of 16 |
+| Private data is shown | 5 of 17 |
+| A check of the sign-in is missing | 10 of 28 |
+| A record is not tied to its owner | 11 of 27 |
+
+An input that seems to reach a dangerous call is not called a problem, but probably a weakness
+that you must check. Read each result at its place before you act on it.
+
+**Size.** BlackScope is built for projects of up to about 2,000 files. They typically take less
+than a minute and less than 1 GiB of memory, sometimes somewhat more. Very large ones are read
+only in part and [can need several GiB](docs/capabilities.md#measured-time-and-memory). The
+report lists what was not read.
 
 **Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:
@@ -168,7 +209,7 @@ project's own classes, because that is where most uses in real projects were mis
 | Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
 | Check your own code | [Check](docs/check.md), [cryptography](docs/crypto-scan.md) |
 | Import and track findings | [Findings](docs/findings.md) |
-| Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
+| Know what it cannot do | [Limitations](docs/limitations.md), [comparison with other scanners](docs/comparison.md), [threat model](docs/threat-model.md) |
 | See how it is built and tested | [Architecture](docs/architecture.md), [code scan evaluation](docs/quantum-evaluation.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
 
 ## Take part
