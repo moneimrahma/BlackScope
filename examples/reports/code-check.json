@@ -1052,6 +1052,11 @@
     },
     "in_test_code": 0,
     "not_kept": 0,
+    "probable": {
+      "high": 0,
+      "low": 0,
+      "medium": 0
+    },
     "to_check": {
       "high": 0,
       "low": 0,
