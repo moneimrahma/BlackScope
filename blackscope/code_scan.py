@@ -10,6 +10,7 @@ import time
 from collections import Counter
 
 from . import (
+    check_marks,
     crypto_project,
     crypto_registry,
     crypto_settings,
@@ -72,7 +73,8 @@ def _numbers(chosen):
 
 def examine(path, content, analyzer, detectors):
     """Everything one file shows alone: (analysis, written results, links, facts,
-    problem). links: what crypto_project needs to follow it together with others."""
+    problem, marks of its lines). links: what crypto_project needs to follow it together
+    with others."""
     analysis = result = links = None
     if analyzer is not None:
         chosen = crypto_registry.ANALYZERS[analyzer]
@@ -90,7 +92,7 @@ def examine(path, content, analyzer, detectors):
         facts, problem = weakness_scan.examine(path, chosen, content)
         # They stay packed until they are judged, which takes far less memory.
         facts = {name: pickle.dumps(value, -1) for name, value in facts.items()}
-    return analysis, result, links, facts, problem
+    return analysis, result, links, facts, problem, check_marks.marks(path, content)
 
 
 class _Packed:
@@ -161,19 +163,19 @@ class _Outcome:
 
 def _read(walk, jobs, progress):
     """Read every file. Return what it showed, apart for both kinds."""
-    outcome, facts, paths, languages, together = _Outcome(), {}, [], {}, {}
+    outcome, facts, paths, languages, together = _Outcome(), {}, {}, {}, {}
     alone, links, held = {}, Links(), 0
     with crypto_registry.keeping() as kept, workers.Crew(examine, jobs) as crew:
         batches = _batches(walk, languages, outcome.problems)
         for (path, _, analyzer, _), result in crew.results(batches):
-            paths.append(path)
+            paths[path] = ""
             kept()
             if len(paths) % EVERY == 0:
                 progress(f"Read {len(paths)} files of code and settings")
             if result is None:
                 outcome.problem(path, FAILED)
                 continue
-            analysis, found, linked, some, problem = result
+            analysis, found, linked, some, problem, paths[path] = result
             if linked:
                 links.add(path, linked, len(linked[1]))
             for name, value in some.items():
@@ -327,6 +329,7 @@ def scan(directory, *, private=None, left_out=None, jobs=1, progress=lambda text
         "hints": outcome.hints.all(),
         "hint_count": outcome.hints.count(),
         "alone": sorted(alone),
+        "read": paths,
         "read_in_part": dict(sorted(outcome.parts.items())),
         "files": {
             "found": walk.found,

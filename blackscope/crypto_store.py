@@ -12,7 +12,7 @@ from hashlib import file_digest, sha256
 
 from . import workflow
 from .policy import Denied, encode, exact, now, require, stamp, timestamp
-from .storage import commit, load, locked, regular
+from .storage import commit, load, locked, regular, store
 
 SOURCE = "scan"
 REPORT = "crypto-report.json"
@@ -23,11 +23,14 @@ CHECK = "check"
 CHECK_REPORT = "check-report.json"
 CHECK_TEXT = "check-report.md"
 CHECK_FINDINGS = "check-findings.json"
+# What the next check needs to compare with this one.
+CHECK_STATE = "check-state.json"
+PLAN = "brief.txt"
 REPORTS = {SOURCE: REPORT, CHECK: CHECK_REPORT}
 RECEIPT = "scan-receipt.json"
 PARTIAL = "scan.partial"
 FILES = re.compile(
-    r"(?:crypto|check)-(?:report\.(?:json|md)|findings\.json)|scan-receipt\.json|"
+    r"(?:crypto|check)-(?:report\.(?:json|md)|findings\.json)|check-state\.json|scan-receipt\.json|"
     r"scan\.partial|brief(?:-[a-z0-9-]{1,100})?\.txt"
 )
 MAX_FILE = 128 * 1024 * 1024
@@ -101,14 +104,26 @@ def report(folder, source=SOURCE):
         return json.loads(stream.read(MAX_FILE + 1))
 
 
+def _one(folder, name, names):
+    if name not in names:
+        return None
+    with regular(folder / name, private=True, limit=MAX_FILE) as stream:
+        return stream.read(MAX_FILE + 1)
+
+
 @contextmanager
-def opened(key):
-    """Read a checked report, and check permission again before output leaves."""
+def opened(key, *more):
+    """Read a checked report, and check permission again before output leaves.
+
+    more: names of other files of the record. Then this gives (report, *their bytes),
+    with None for a file that an older version did not write.
+    """
     folder, context = _valid(key)
     try:
         with locked(folder):
-            verify(folder, context)
-            yield report(folder, context["source"])
+            names = verify(folder, context)
+            found = report(folder, context["source"])
+            yield (found, *(_one(folder, n, names) for n in more)) if more else found
             require(_valid(key)[1] == context, "Authorization changed")
     except BlockingIOError:
         raise Denied("Record is in use") from None
@@ -118,6 +133,15 @@ def _valid(key):
     folder, context = workflow.validate(key)
     require(context["source"] in REPORTS, "This record is not a code scan")
     return folder, context
+
+
+def folders():
+    """The folders of all records."""
+    try:
+        root = store()
+    except FileNotFoundError:
+        return []
+    return [path for path in root.iterdir() if re.fullmatch("[0-9a-f]{32}", path.name)]
 
 
 def place(key, name=""):
