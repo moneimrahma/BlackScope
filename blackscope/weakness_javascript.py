@@ -8,6 +8,7 @@ the calls that a plain table cannot describe, such as schemas and new URL.
 import posixpath
 import re
 from dataclasses import replace
+from functools import partial
 
 from .weakness_javascript_routes import KNOWN, WROTE, Routes
 from .weakness_javascript_rules import (
@@ -1119,10 +1120,13 @@ NARROW = frozenset(
 
 def settles(flow, unit, name):
     """The rules for which this part of the request is safe where a function reads it."""
-    own, before = _own_checks(flow, unit), flow.memo.get(("before", unit.id))
-    if before is None:
-        before = flow.notes["routes"].settled(unit, checks)
-        flow.memo["before", unit.id] = before
+    own, key = _own_checks(flow, unit), ("before", unit.id)
+    if key not in flow.memo:
+        make = partial(flow.notes["routes"].settled, unit, checks)
+        flow.traced(flow.memo_from, key, make, flow.memo)
+    else:
+        flow.again(flow.memo_from[key])
+    before = flow.memo[key]
     found = own.get(name, NOTHING)
     if CUT.fullmatch(name) and not _with_folders(flow):
         found |= frozenset(("path-traversal",))

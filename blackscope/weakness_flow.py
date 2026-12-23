@@ -395,9 +395,10 @@ class Table(dict):
     """The entries of a value that several units read. Of the ways in which the same
     input gets there, only those stay that have fewer checks than others."""
 
-    __slots__ = ("times", "ways")
+    __slots__ = ("times", "ways", "wide")
 
     def __init__(self):
+        self.wide = set()  # entries whose one way stands for all others
         self.ways = {}  # {entry without its labels: [labels]}
         self.times = 0  # it changed
 
@@ -417,9 +418,13 @@ class Table(dict):
         else:
             if "*" in clean or any(way <= clean for way in ways):
                 return False
+            if same in self.wide and ways[0] - DOUBTS - {DOUBT} <= clean:
+                if not clean < ways[0] or DOUBT in clean or clean & DOUBTS:
+                    return False
             left = [way for way in ways if not (clean < way or "*" in way)]
-            if len(left) >= MAX_WAYS:
+            if len(left) >= MAX_WAYS or left and same in self.wide:
                 left, clean = [], weakest([*left, clean])
+                self.wide.add(same)
             for way in ways:
                 if way not in left:
                     del self[(*same, way)]
@@ -433,6 +438,7 @@ class Table(dict):
         self.ways[key[:5]].remove(key[5])
         if not self.ways[key[:5]]:
             del self.ways[key[:5]]
+            self.wide.discard(key[:5])
 
 
 def weakest(ways):
@@ -1055,6 +1061,8 @@ class Flow:
             self.now = turn, number
             self.queued.discard(key)
             self.turns[key] += 1
+            if self.turns[key] == 1:
+                self.changed(("turns", key))
             if self.turns[key] > MAX_TURNS:
                 continue
             self.unit = key

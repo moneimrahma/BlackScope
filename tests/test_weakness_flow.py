@@ -386,5 +386,23 @@ class Linked(unittest.TestCase):
 TOY = {"a.toy": "one", "b.toy": "two"}
 
 
+class Tables(unittest.TestCase):
+    def test_the_same_ways_again_say_nothing_new(self):
+        """A value that refers to itself has to come to rest."""
+        labels = [frozenset((weakness_units.doubted("opaque ", n),)) for n in "abcdef"]
+        labels += [frozenset(n) for n in ("xy", "xz", "yz", "z")]
+        labels += [labels[0] | {"x"}, frozenset((weakness_units.DOUBT, "x"))]
+        for start in range(len(labels)):
+            for step in (1, 5, 7, 11):
+                ways = [labels[(start + step * n) % len(labels)] for n in range(9)]
+                table = weakness_flow.Table()
+                for way in ways:
+                    table.put((None, "a", (), True, "", way), ())
+                with self.subTest(ways=ways):
+                    again = [table.put((None, "a", (), True, "", w), ()) for w in ways]
+                    self.assertFalse(any(again))
+                    self.assertLessEqual(len(table), weakness_flow.MAX_WAYS)
+
+
 if __name__ == "__main__":
     unittest.main()
