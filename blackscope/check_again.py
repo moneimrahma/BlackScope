@@ -234,6 +234,8 @@ def _folder(path):
 def _related(path, item):
     """Whether a file can matter for a result in another one. Folders always can."""
     one, two = language(path), language(item["path"])
+    if two and path.lower().endswith(".sh"):
+        return False  # The scan follows no way through a shell script.
     return not one or one == two or {one, two} <= SCRIPTS
 
 

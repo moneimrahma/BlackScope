@@ -439,6 +439,19 @@ class Doubts(Loop):
         self.write("app.py", LARGE)
         self.assertEqual(self.counts(self.again()), (0, 0, 0, 1))
 
+    def test_a_new_shell_script_holds_back_settings_but_not_code(self):
+        self.detect(Places(ending=("a.py", "a.fictional")))
+        for name, counts in (("a.py", (0, 0, 0, 1)), ("a.fictional", (0, 0, 1, 0))):
+            self.write(name, "found xss\nend\n")
+            self.scan()
+            self.write(name, "end\n")
+            self.write("start.sh", "node server.js\n")
+            report = self.again()
+            self.assertFalse(report["complete"])
+            self.assertEqual(self.counts(report), counts, name)
+            (self.code / name).unlink()
+            (self.code / "start.sh").unlink()
+
     def test_files_beyond_the_limit(self):
         self.write("a.fictional", "\n")
         self.open("b.fictional")
