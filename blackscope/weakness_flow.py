@@ -154,7 +154,11 @@ LETS_IN = frozenset(
     "member user users access has check ensure verify need needs must allowed test "
     "depends security".split()
 )
-OTHERWISE = frozenset("deny no non not log without except skip exclude notify".split())
+OTHERWISE = frozenset(
+    "deny no non not log without except skip exclude notify or any either optional".split()
+)
+# Beside an administrator, these name nobody else.
+SIGNED_IN = frozenset("authenticated active true false login signed in fresh".split())
 MAX_KINDS = 6
 MAX_SHAPED = 5000  # models that are looked at for one value
 CLIENT = "Is this compared with the addresses that the client registered?"
@@ -308,7 +312,6 @@ def together(first, second):
     merged.excused = first.excused or second.excused
     merged.weighed = first.weighed or second.weighed
     merged.wonders = first.wonders or second.wonders
-    merged.admits = first.admits or second.admits
     merged.asks = first.asks or second.asks
     merged.weighs = first.weighs or second.weighs
     merged.builders = first.builders + second.builders
@@ -574,7 +577,13 @@ class Flow:
         self.project.partial(path, reason)
 
     def by_admins(self, key, depth=0):
-        """@admin_required, user=Depends(get_admin_user), @roles_required("admin")"""
+        """@admin_required, user=Depends(get_admin_user), @roles_required("admin")
+
+        Never for JavaScript and TypeScript: whether such a check stands in front of a
+        route, and whom it lets in, is decided in other places there.
+        """
+        if self.files[key[0]].language in weakness_units.SCRIPTS:
+            return False
         callers = {caller for caller, _ in self.callers[key]} if depth < 4 else ()
         if 0 < len(callers) < 20 and all(
             self.by_admins(one, depth + 1) for one in callers
@@ -582,15 +591,32 @@ class Flow:
             return True
         while key is not None:
             unit = self.units[key]
-            admits = self.language(unit).admits
-            if admits and admits(self, unit):
-                return True
             made = [[e for e in v if e[1][0] == "call"] for v in unit.defaults.values()]
             for value in (*unit.decorators, *made):
                 words = {*self.told(value)}
-                if words & ADMINS and words & LETS_IN and not words & OTHERWISE:
+                if words & OTHERWISE or not words & LETS_IN:
+                    continue
+                if words & ADMINS and not self.lets_others(value):
                     return True
             key = unit.outer
+        return False
+
+    def lets_others(self, value, depth=0):
+        """Whether a role that is no administrator stands beside one: roles("a", "admin")"""
+        for base in [e[1] for e in value if e[1][0] == "call" and depth < 4]:
+            if base[1] not in self.units:
+                continue
+            site, texts = self.units[base[1]].sites[base[2]], []
+            for some in (*(v for v, _ in site.args), *site.named.values()):
+                if self.lets_others(some, depth + 1):
+                    return True
+                for item in some:
+                    if item[1][0] in ("const", "name") and not item[0][1:]:
+                        texts.append({*self.told(frozenset((item,)))} - SIGNED_IN)
+            if any(t & ADMINS for t in texts) and any(
+                t and not t & ADMINS for t in texts
+            ):
+                return True
         return False
 
     def told(self, value, depth=0):
@@ -2904,7 +2930,7 @@ class Flow:
             subject = f"{way[0].path}:{way[0].line}"
         question = sink.check or question
         rules = self.language(self.units[self.unit])
-        if not question and (rules.admits or sink.rule in ADMIN_MAY):
+        if not question and sink.rule in ADMIN_MAY:
             question = ADMIN if self.by_admins(self.unit) else None
         if base[1] == "stored" and not question:
             if OWN.search(end.path):

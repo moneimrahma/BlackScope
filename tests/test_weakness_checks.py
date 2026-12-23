@@ -1087,7 +1087,7 @@ def b(request):
 NO_ADMINS = r"""import requests
 from flask import Flask, request
 
-from rights import deny_admin, log_to, roles_required
+from rights import Role, admin_or_member_required, deny_admin, log_to, roles_required
 
 app = Flask(__name__)
 
@@ -1108,6 +1108,54 @@ def b():
 @roles_required("admin")
 def c():
     return requests.get(request.args["u"], timeout=3).text  # check
+
+
+@app.get("/d")
+@roles_required("member", "admin")
+def d():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/e")
+@roles_required(["member", "admin"])
+def e():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/f")
+@roles_required(Role.MEMBER, Role.ADMIN)
+def f():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/g")
+@roles_required(Role.ADMIN)
+def g():
+    return requests.get(request.args["u"], timeout=3).text  # check
+
+
+@app.get("/h")
+@roles_required("admin", "superuser")
+def h():
+    return requests.get(request.args["u"], timeout=3).text  # check
+
+
+@app.get("/i")
+@admin_or_member_required
+def i():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/j")
+@roles_required(roles=("member", "admin"))
+def j():
+    return requests.get(request.args["u"], timeout=3).text  # found
+
+
+@app.get("/k")
+@roles_required(Role.MEMBER | Role.ADMIN)
+def k():
+    return requests.get(request.args["u"], timeout=3).text  # found
 """
 PERMITTED = r"""import pickle
 
@@ -2085,7 +2133,8 @@ class Checks(unittest.TestCase):
 
     @as_if_sure
     def test_who_only_seems_to_be_an_administrator(self):
-        self.check({"app.py": NO_ADMINS})
+        with mock.patch.object(Flow, "grouped", staticmethod(list)):
+            self.check({"app.py": NO_ADMINS})
 
     def test_names_of_settings_that_a_visitor_chooses(self):
         self.check({"app.py": PERMITTED})
