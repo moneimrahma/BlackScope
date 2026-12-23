@@ -27,7 +27,7 @@ EXAMPLES = re.compile(r"(?i)(?:^|/)_?(?:examples?|samples?|demos?)/")
 TAKEN = "Signs are taken out of the input or doubled before this. Is that enough here?"
 UNUSED = "Does anything still use this function?"
 APART = "No program in this project uses this folder. Does it still run somewhere?"
-ADMIN = "Only administrators seem to get here. May each of them do this?"
+ROLE = "A check for a role was seen before this. Whom does it let in?"
 # Functions of the standard library that compare input with something of the app.
 COMPARE = frozenset(
     (
@@ -108,7 +108,7 @@ class Doubts:
 
     def idle(self, step):
         """A question if the code at this step never runs, only shows how something is
-        done, or is only for administrators."""
+        done, or if a check for a role stands before it."""
         if EXAMPLES.search(step.path):
             return EXAMPLE
         if not self.runs(step.path):
@@ -120,7 +120,7 @@ class Doubts:
             return UNUSED
         if self.admins is None:
             self.admins = go_access.for_admins(self.world)
-        return ADMIN if function in self.admins else None
+        return ROLE if function in self.admins else None
 
     def runs(self, path):
         """Whether a program of the project imports the folder of a file. A project
