@@ -40,10 +40,12 @@ The kind decides in [which part of the result](#read-the-result) it stands:
   the role or the owner, private data, fields that a visitor must not set, webhooks, uploads and
   random numbers.
 
-Things of the first kind can be questions too, if something in the code speaks against them.
+Things of the first kind can be questions too, if something in the code speaks against them, or
+if another file or a later step can change them. This is not noticed everywhere, for example not
+for debug mode.
 
-It knows the forms it has rules for and misses others. [Known gaps](limitations.md#code-scan)
-are listed.
+It knows the forms it has rules for and misses others. [Known gaps and
+mistakes](limitations.md#code-scan) are listed.
 
 ## Read the result
 

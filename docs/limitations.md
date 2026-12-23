@@ -50,16 +50,9 @@ This page lists the important limits in one place. Each links to the detail.
   sign-in.
 - `Math.random()` for a session ID or an invitation code is reported in some forms only, for
   example if the name of the variable says what the value is for.
-- A secret in an `.env` file whose name says little, such as `API_BEARER`, can be reported with
-  the question whether it is in use, and with the words that no code has its name, although your
-  code reads it. Treat it as in use until you have searched for the name yourself.
-- `FLASK_ENV=development` is reported as debug mode, although Flask no longer reads it since
-  version 2.3. With such a version, that result is wrong.
-- A session cookie without `Secure` is also reported in a file that only starts the app for
-  developers, such as `run_dev.py`. That result is wrong if the file never runs on a server that
-  others reach.
-- `DEBUG = True` of Django stands under "Fix" even if another settings file of the same program
-  sets it to `False`. If the live server uses that other file, the result is wrong.
+- Debug mode that is switched on in the settings of Django or Flask stands under "Fix" even if
+  another settings file of the same program, or a later line under a condition, switches it off.
+  In Flask, this holds for any later line. If it is off on the live server, the result is wrong.
 - Two settings of containers stand under "Fix" although something outside can change them: a
   container that runs as root, even if Terraform or `docker run --user` sets another user, and
   an open port of a database, even if a second Compose file closes it again. Check what the live
