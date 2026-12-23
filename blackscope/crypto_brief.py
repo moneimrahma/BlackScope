@@ -204,12 +204,21 @@ def _rank(recommendation):
 
 
 def steps(report):
-    """Return (title, text of the task) for a plan that has more than cryptography."""
-    items = {item["id"]: item for item in report["items"]}
-    return [
-        (f"{one['title']} ({_rank(one)})", _task(one, items, MOST_IN_PLAN))
-        for one in report["recommendations"]
-    ]
+    """Return (rank, file and title, short text) for a plan with more than cryptography."""
+    items, result = {item["id"]: item for item in report["items"]}, []
+    for one in report["recommendations"]:
+        parts = (
+            ("CHANGE IT TO", one["replacement"]),
+            ("IN THIS CODE", _bullets(one["libraries"])),
+            ("FIRST", one["first_step"]),
+            ("WHAT ELSE, ASK FIRST", _bullets(one["also_change"])),
+            ("WHAT MUST NOT HAPPEN", _bullets(one["avoid"])),
+        )
+        work = [_places(one, items, MOST_IN_PLAN)]
+        work += [f"{name}\n{text}" for name, text in parts if text]
+        title = f"{_rank(one)}, brief-{one['id']}.txt: {one['title']}"
+        result.append((title, "\n\n".join(work)))
+    return result
 
 
 def briefs(report):

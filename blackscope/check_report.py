@@ -333,7 +333,8 @@ def coverage(report):
         )
         text += f", and {partly} only in part" if partly else ""
     if left:
-        text += f". {many(left, 'other file')} left out on purpose, such as packages and pictures"
+        have = "is" if left == 1 else "are"
+        text += f". {many(left, 'other file')} {have} not your code, such as packages and pictures"
     return f"{text}."
 
 

@@ -65,6 +65,7 @@ IN_TESTS = "The file counts as test code now, where the check looks for less"
 SEVERAL = "The last check named one place for several of this kind. This is one of the others."
 PERHAPS_SEVERAL = "This code was there last time. One question may have stood for several places then, and for this one too."
 CHANGED = "The code there was changed, and the scan still reports it."
+SAME_ID = "The code was changed or moved within the file. This can be the same result, or a new one of the same kind."
 WHICH = "Several results of this kind are close together there. Which one is which is unclear."
 OTHER_VERSION = "The version was {} last time."
 MOVED_HERE = "The code moved here from {}."
@@ -438,6 +439,7 @@ class _Match:
         self.same_part()
         self.without_lines()
         self.moved()
+        self.same_id()
         self.grouped()
 
     def take(self, old, new, *notes):
@@ -575,6 +577,13 @@ class _Match:
                     self.take(number, new, {"text": MOVED_HERE, "place": _spot(old)})
                     break
 
+    def same_id(self):
+        """What the scan itself calls the same result is never gone and new at once."""
+        news = {item["id"]: number for number, item in self.news.items()}
+        for number, old in [*self.olds.items()]:
+            if (new := news.get(old["id"])) in self.news:
+                self.take(number, new, SAME_ID)
+
     def grouped(self):
         """One result can stand for several places. The others are not new later."""
         named, first = defaultdict(list), {}
@@ -629,7 +638,7 @@ def _gone(item, files, now):
         text = "The scan no longer reports it."
     elif files.compared(old).kept(item["line"]):
         # A check in between can have seen the change without being sure of the result.
-        text = "The line is still there, or only a value in it was changed. The scan no longer reports it."
+        text = "The line looks the same, and the scan no longer reports it. The change was somewhere else, or only in a value. Ask your assistant which change did it."
         text = item.get("became", text)
     elif place[1] > place[2]:
         text = "The code is no longer there."
@@ -753,6 +762,12 @@ def compare(before, now, earlier):
     result = earlier | {"counts": {part: len(groups[part]) for part in GROUPS}}
     moved = any(kind(match.olds[n])[0] != PACKAGE and match.lost(n) for n in gone)
     result |= groups | {"remarks": [*_remarks(files, before, now, moved)]}
+    result["nothing_moved"] = not groups[NEW] and all(
+        entry.get("seen", name) != name for entry in groups[OPEN]
+    )
+    result["nothing_moved"] &= not groups[GONE]
+    changed = held.get("code_changed", False) or before.files != now.files
+    result["code_changed"] = changed
     return result, {"kept": kept, "seen": origins}
 
 

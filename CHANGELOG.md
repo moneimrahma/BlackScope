@@ -11,11 +11,13 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   your coding assistant to fix everything the last check found, and nothing else.
 - `blackscope again` checks the same project once more and compares: what is new, still there, gone,
   or could not be compared. Gone means only that the scan no longer sees it.
+  If nothing changed, it says what a person has to decide instead of asking for another round.
 
 **Changed**
 
 - `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
   weakening tests and made-up repairs. Before, it asked to stop after each step.
+  It says each rule once, and leaves reasons, most example code and tests to the `brief-NAME.txt` files.
 - A check keeps one more private file, `check-state.json`. Version 0.5 refuses such records and
   leaves them as they are.
 
@@ -26,6 +28,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   cookie without protection even if the file sets `secure` for something else.
 - In a project with more than 10,000 results, each kind of result keeps a share of the places.
 - A group of packages in the terminal shows the one with the most serious advisory.
+- `check` finds keys in UTF-16 files of every kind that it reads, as some Windows programs write them.
 
 ## 0.5.0.dev0
 
