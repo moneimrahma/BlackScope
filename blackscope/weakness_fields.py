@@ -107,10 +107,6 @@ NO_CHECK = re.compile(
 FREE = re.compile(
     r"(?i)donat|\btips?\b|tipping|contribut|pledge|top.?up|deposit|fund|sponsor|gift"
 )
-# Somebody names a price, and somebody else says yes or no.
-OFFERED = re.compile(
-    r"(?i)offer|quote|quotation|proposal|proposed|negotiat|\bbids?\b|budget"
-)
 COUNT = re.compile(
     r"(?:.* )?(?:quantity|qty|count|number|seats?|nights?|days|hours|months|units?|pieces"
     r"|stock|size|weight|index|id|currency|code|percent|percentage|rate)"
@@ -208,7 +204,6 @@ WHOLE_QUESTION = (
 TENANT_QUESTION = "Can somebody move a record into the workspace or team of others by sending this field?"
 OPEN_QUESTION = "Does the schema remove or refuse fields that it does not name?"
 OTHERS_QUESTION = "Can anybody but an administrator reach this place?"
-ACTION_QUESTION = "Does a page in the browser call this server action? Then a visitor sees all it returns."
 RUNS_QUESTION = "Is this code in use? Nothing was seen that loads it, or it is marked as an example."
 PAYS = "The amount of a payment comes from the visitor"
 PAYS_QUESTION = (
@@ -428,12 +423,9 @@ class Judge:
         """Only code that runs, and that others than administrators reach, is found."""
         if entry.certainty == CHECK:
             return entry
-        question = RUNS_QUESTION if self.aside(entry.path, entry.line) else None
-        if entry.api == "return" and self.only_inside(entry.path, entry.line):
-            question = question or ACTION_QUESTION
-        if question is None:
+        if not self.aside(entry.path, entry.line):
             return entry
-        return replace(entry, certainty=CHECK, question=question)
+        return replace(entry, certainty=CHECK, question=RUNS_QUESTION)
 
     def only_inside(self, path, line):
         """Whether no code of the browser was seen that calls this server action."""
@@ -2183,6 +2175,9 @@ class Judge:
             # Who runs a database or a mail server may be shown its password, and a
             # check in front of the route is not always seen.
             unclear = unclear or not someone or not proves_who(strong)
+            # Said here and not at the end, so that all places make one question.
+            unclear = unclear or context.admin or self.aside(path, line)
+            unclear = unclear or api == "return" and self.only_inside(path, line)
             certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
@@ -2529,10 +2524,6 @@ def spelled(value, level=0):
     return " ".join(spelled(part, level + 1) for part in parts)
 
 
-def whole_schema(sent):
-    return sent.allow == UNKNOWN_SCHEMA
-
-
 PLAIN_RETURNS = frozenset(
     ("dict", "Any", "Response", "None", "list", "str", "Dict", "JSONResponse")
 )
@@ -2548,7 +2539,6 @@ GATE = re.compile(
     r"(?:requires?|ensure|assert|check|verify|must|only|authorize|restrict|protect|enforce"
     r"|validate|guard|permissions?)\b"
 )
-STRONG_ROLES = frozenset(("role", "roles", "admin", "superuser", "staff", "user role"))
 INPUTS = {
     "body": "Input: body of the request",
     "query": "Input: address of the request",

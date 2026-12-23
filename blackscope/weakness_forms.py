@@ -6,7 +6,7 @@ whether that matters, so weakness_fields says which calls and views use it.
 """
 
 from . import weakness_models
-from .weakness import CHECK, FOUND
+from .weakness import CHECK
 from .weakness_meaning import In, Kept
 from .weakness_models import OWNER, ROLE, SECRET, STATE, words
 
@@ -18,19 +18,6 @@ OPEN_QUESTION = (
 SHOWS_QUESTION = (
     "Is this class used for an answer, or only to read what a visitor sent?"
 )
-READS = (
-    "ListAPIView",
-    "RetrieveAPIView",
-    "ListCreateAPIView",
-    "ModelViewSet",
-    "ListModelMixin",
-)
-READS += (
-    "RetrieveUpdateAPIView",
-    "RetrieveDestroyAPIView",
-    "RetrieveUpdateDestroyAPIView",
-)
-READS += ("ReadOnlyModelViewSet", "RetrieveModelMixin")
 WRITES = (
     "CreateAPIView",
     "UpdateAPIView",
@@ -62,10 +49,7 @@ def switched_on(value, name):
 class Forms:
     def __init__(self, judge):
         self.judge = judge
-        self.written, self.shown = (
-            {},
-            set(),
-        )  # {(file, class): contexts}, {(file, class)}
+        self.written = {}  # {(file, class): contexts}
 
     def used(self, call, cls, context):
         """UserSerializer(data=request.data), UserForm(request.POST), UserSerializer(user)"""
@@ -98,8 +82,6 @@ class Forms:
         bases = [b.rpartition(".")[2] for b in kind.bases]
         admin, signed = self.judge.permitted(kind, path)
         keeps = any(m in kind.methods for m in KEEPERS)
-        if any(b in READS for b in bases):
-            self.shown.add(key)
         if any(b in WRITES for b in bases):
             around = context(
                 admin=admin, signed=signed, handler=True, framework="django"
@@ -145,12 +127,10 @@ class Forms:
                 if not closed and not switched_on(extra.get(name), "read_only"):
                     (owners if why == OWNER else roles).append(name)
         if secret and "to_representation" not in kind.methods:
-            sure = key in self.shown
             self.add(
                 "private-data-exposed",
                 key,
                 line,
-                sure,
                 SHOWS,
                 SHOWS_QUESTION,
                 model,
@@ -163,15 +143,10 @@ class Forms:
             return
         around = next(c for c in contexts if not c.admin)
         if roles and weakness_models.person(model):
-            sure = (
-                any(model.find(n).protected == ROLE for n in roles)
-                and "create" not in kind.methods
-            )
             self.add(
                 "client-decides",
                 key,
                 line,
-                sure,
                 OPEN,
                 OPEN_QUESTION,
                 model,
@@ -189,7 +164,6 @@ class Forms:
                 "client-decides",
                 key,
                 line,
-                False,
                 OPEN,
                 OPEN_QUESTION,
                 model,
@@ -210,16 +184,16 @@ class Forms:
             return [n for n in model.fields if n not in texts(left)]
         return None
 
-    def add(self, rule, key, line, sure, what, question, model, names, cwe, context):
+    def add(self, rule, key, line, what, question, model, names, cwe, context):
         self.judge.add(
             rule,
             key[0],
             line,
-            FOUND if sure else CHECK,
+            CHECK,
             what,
             "django.serializer",
             context.but(framework="django", steps=()),
-            question=None if sure else question,
+            question=question,
             subject=f"{model.name}: {', '.join(sorted(names)[:4])}",
             cwe=cwe,
         )

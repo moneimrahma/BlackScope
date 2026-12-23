@@ -46,6 +46,14 @@ export async function currentUser() {
   return session.user;
 }
 """
+# Without a page that calls it, what a server action returns is only a question.
+CALLER = {
+    "app/form.tsx": """
+        "use client";
+        import { mine } from "./actions";
+        export function Form() { return <button onClick={() => mine("a")}>Load</button>; }
+        """
+}
 NEXT = {"prisma/schema.prisma": PRISMA, "lib/db.ts": PRISMA_CLIENT, "lib/auth.ts": AUTH}
 
 MONGOOSE_USER = """
@@ -740,7 +748,7 @@ class Shapes(Case):
               res.json(await User.find().select("-password"));
             });
             """,
-            (EXPOSED, "found", 7),
+            (EXPOSED, "check", 7),
         )
 
     def test_a_field_is_taken_out_and_another_is_set(self):
@@ -754,7 +762,7 @@ class Shapes(Case):
         ):
             with self.subTest(change):
                 self.found(
-                    NEXT,
+                    {**NEXT, **CALLER},
                     "app/actions.ts",
                     f"""
                     "use server";
@@ -778,7 +786,7 @@ class Shapes(Case):
         ):
             with self.subTest(option):
                 self.found(
-                    NEXT,
+                    {**NEXT, **CALLER},
                     "app/actions.ts",
                     f"""
                     "use server";
@@ -808,13 +816,17 @@ class Shapes(Case):
             """
         cleans = "toJSON: { transform(doc, ret) { delete ret.password; NEXT } }"
         both = cleans.replace("NEXT", "delete ret.resetToken;")
-        for options, count in (("timestamps: true", 1), (cleans, 1), (both, 0)):
+        for options, expected in (
+            ("timestamps: true", ((EXPOSED, "found", 7),)),
+            (cleans, ((EXPOSED, "check", 7),)),  # The password is taken out.
+            (both, ()),
+        ):
             with self.subTest(options):
                 self.found(
                     {},
                     "app.js",
                     text.replace("OPTIONS", f"{{ {options} }}"),
-                    *[(EXPOSED, "found", 7)] * count,
+                    *expected,
                 )
 
     def test_allowed_names_through_entries(self):
@@ -900,9 +912,14 @@ class Accuracy(Case):
             """
         every, one = '"passwordHash", "resetToken"', '"resetToken"'
         self.found(NEXT, "app/actions.ts", page.format(names=every))
-        self.found(
-            NEXT, "app/actions.ts", page.format(names=one), (EXPOSED, "found", 8)
-        )
+        for base, certainty in ((NEXT, "check"), ({**NEXT, **CALLER}, "found")):
+            with self.subTest(certainty):
+                self.found(
+                    base,
+                    "app/actions.ts",
+                    page.format(names=one),
+                    (EXPOSED, certainty, 8),
+                )
 
     def test_many_server_actions_in_one_file(self):
         actions = "".join(
@@ -1718,7 +1735,7 @@ class Django(Case):
                 serializer_class = NoteFields
             """,
             (DECIDES, "check", 7),
-            (EXPOSED, "found", 20),
+            (EXPOSED, "check", 20),
             (DECIDES, "check", 25),
         )
 
