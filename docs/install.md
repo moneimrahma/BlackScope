@@ -102,6 +102,9 @@ Copy the checkout with its `wheels` folder over, without `.venv`. Then run there
 python3 scripts/install.py --offline wheels
 ```
 
+To compare packages with [known advisories](check.md#packages-with-known-advisories), download the file that
+`blackscope advisories show` names, bring it over and add `--file all.zip` to `blackscope advisories update`.
+
 ## Develop
 
 This route uses the files as they are on disk and adds the linter. Do not use it

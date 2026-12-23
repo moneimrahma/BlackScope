@@ -218,8 +218,8 @@ blackscope advisories update npm --confirm-download https://osv-vulnerabilities.
 ```
 
 `show` prints the address for each index: npm (226 MB on 2026-12-22), PyPI (39 MB), Go (13 MB) and Maven (11 MB). The
-kept copy is at most a tenth of that, in `~/.blackscope/advisories`. Without a direct connection, bring the same
-file yourself with `--file all.zip`. `check` never downloads advisories. **An advisory newer than your copy is not
+kept copy is at most a tenth of that, in `~/.blackscope/advisories`. Without a direct connection, [bring the
+same file yourself](install.md#without-a-network). `check` never downloads advisories. **An advisory newer than your copy is not
 found**, so repeat the update from time to time. The report names the day of your newest
 advisory. Without a copy, the lock file is listed as not compared and the check as not complete.
 
@@ -231,7 +231,7 @@ advisory. Without a copy, the lock file is listed as not compared and the check 
 | Maven | `gradle.lockfile`, and `lockfile.json` of the Maven Lockfile plugin. Without that, the versions that `pom.xml` names itself |
 
 Listed as not fully read: a manifest without a lock file, a damaged lock file, the binary `bun.lockb`
-(`bun install --save-text-lockfile` writes a readable one), and what goes beyond 500,000 packages for the project or
+(bun can write the readable `bun.lock` instead), and what goes beyond 500,000 packages for the project or
 five million version ranges for an index. From `pom.xml`, versions from a parent or list outside the project, ranges,
 versions that depend on a condition (profiles count as in a build without `-P`), and everything that packages bring
 along are not known, so it is always listed as not fully read. A package that only a profile with such a condition asks for is a question.
