@@ -78,6 +78,8 @@ def connect(project):
             facts.append("changes-rights")
         if result.strength == 2:
             facts.append("others-ask")
+        if result.question == access.FROM_SERVICE:
+            facts.append("from-service")
         start = result.steps[0][0] if result.steps else result.place
         yield Weakness(
             result.rule,
