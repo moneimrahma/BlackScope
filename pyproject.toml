@@ -8,7 +8,7 @@ include = ["build_support/backend.py"]
 
 [project]
 name = "blackscope"
-version = "0.6.0.dev0"
+version = "0.6.0"
 description = "Offline check of your own code for common weaknesses and outdated cryptography, with private reports"
 readme = "README.md"
 requires-python = ">=3.12"

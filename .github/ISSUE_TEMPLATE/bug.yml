@@ -33,7 +33,7 @@ body:
     id: system
     attributes:
       label: System
-      description: Linux distribution and Python version
+      description: Linux distribution or macOS version, processor and Python version
     validations:
       required: true
   - type: checkboxes

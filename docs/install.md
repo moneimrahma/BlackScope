@@ -36,13 +36,13 @@ export PATH="$HOME/.local/bin:$PATH"
 blackscope rehearse
 ```
 
-There is no published release yet, so nothing on PyPI or the releases page is
-BlackScope. To install one exact build, check out its commit and give the hash
-you were told by someone you trust. Any other result is refused before
+BlackScope is published only on [GitHub](https://github.com/moneimrahma/BlackScope/releases). Nothing on PyPI
+comes from this project. To install one exact build, check out its commit or tag and give the hash from its release
+notes, or one you were told by someone you trust. Any other result is refused before
 anything is installed:
 
 ```console
-git checkout COMMIT
+git checkout COMMIT_OR_TAG
 python3 scripts/install.py --wheel-sha256 HASH
 ```
 

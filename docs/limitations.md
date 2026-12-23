@@ -11,7 +11,7 @@ This page lists the important limits in one place. Each links to the detail.
   fix works. Those are your statements, and it records them as such.
 - Reviews and imported findings were developed and tested with fictional data only. The
   code scan was also tried on public projects. Use in a real organization was not measured.
-- There is no published or signed release, and no response time for support.
+- 0.6.0 is an early preview. Nothing is signed, and there is no response time for support.
 
 ## Reviews and reports
 

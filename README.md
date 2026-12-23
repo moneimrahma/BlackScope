@@ -16,8 +16,7 @@ It runs in the terminal, works offline and never runs or changes your code. **It
 it does not crawl, attack or sign in anywhere. [Gone](docs/check.md#what-the-comparison-says) means that the scan no longer
 sees it, not that it is repaired.
 
-It is an [early development version](CHANGELOG.md) without a published release, for founders and small teams
-who want a short, honest list of what to look at.
+It is an [early preview](CHANGELOG.md), for founders and small teams who want a short, honest list of what to look at.
 
 ## Try it
 
