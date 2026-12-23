@@ -1324,28 +1324,6 @@ FOUND_BY_PLACE = re.compile(
 )
 
 
-def admits(flow, unit):
-    """app.post("/a", signedIn, authorize("admin"), handler), and what the handler asks"""
-    known = flow.notes.setdefault("admits", {})
-    if unit.id not in known:
-        if "role" not in flow.notes:
-            others = {"owner", "unsure"}  # the owner of a record gets there as well
-            asked = [
-                route
-                for route in flow.project.routes
-                if "role" in route.checks and others.isdisjoint(route.checks)
-            ]
-            flow.notes["role"] = {(route.path, route.line) for route in asked}
-        routes = flow.notes["routes"]
-        ways = routes.ways(unit)
-        verdicts = [{routes.for_admins(*step) for step in way} for way in ways]
-        asks = (unit.id[0], unit.line) in flow.notes["role"]
-        known[unit.id] = bool(verdicts or asks) and all(
-            True in found or asks and False not in found for found in verdicts
-        )
-    return known[unit.id]
-
-
 def wonders(flow, unit, sink, way):
     """The question for a result that may be meant like this, or never run."""
     if _unused(flow, unit, way[0].path):
@@ -1682,7 +1660,6 @@ RULES.settles = settles
 RULES.says = says
 RULES.excused = excused
 RULES.wonders = wonders
-RULES.admits = admits
 RULES.weighed = weighed
 RULES.passes = frozenset(
     "replace replaceAll concat join parse stringify format trim padStart padEnd render "

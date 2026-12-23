@@ -178,8 +178,6 @@ class Rules:
     # wonders(flow, unit, sink, way): a question if a result that is certain so far can
     # still be meant like this, or if nothing shows that the code runs.
     wonders: object = None
-    # admits(flow, unit): whether only administrators get to this function.
-    admits: object = None
     # weighed(sink, args): the sinks that stand for this one, where it depends on what is
     # written in the call how much input can do there.
     weighed: object = None
