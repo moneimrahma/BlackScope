@@ -13,6 +13,7 @@ from unittest import mock
 from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness_flow import ADMIN, Flow
 from blackscope.weakness_python_rules import RULES
+from tests.apart import setUpModule  # noqa: F401
 
 SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
 CHECKED = r"""import ipaddress

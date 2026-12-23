@@ -34,6 +34,7 @@ from blackscope.weakness_recommend import (
     recommend,
     severity,
 )
+from tests.apart import setUpModule  # noqa: F401
 
 SITE = "https://www.example.com"
 CLOSED = (

@@ -17,6 +17,7 @@ from blackscope.weakness_code import language
 from blackscope.weakness_scan import Project, scan
 from blackscope.weakness_settings_words import KINDS, REASONS
 from blackscope.weakness_yaml import Map, Scalar, items, pairs, read, read_json
+from tests.apart import setUpModule  # noqa: F401
 
 # Looks real, and is only made up for these tests.
 MADE_UP = "Zq7Lm2Xw9R" + "t4Kp8V"

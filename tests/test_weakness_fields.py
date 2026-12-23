@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from blackscope import weakness_fields, weakness_meaning, weakness_scan
+from tests.apart import setUpModule  # noqa: F401
 
 DECIDES, EXPOSED, UPLOAD = "client-decides", "private-data-exposed", "unsafe-upload"
 

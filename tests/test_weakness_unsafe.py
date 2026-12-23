@@ -15,6 +15,7 @@ from pathlib import Path
 
 from blackscope import weakness_code, weakness_scan, weakness_secrets, weakness_unsafe
 from blackscope.weakness import File
+from tests.apart import setUpModule  # noqa: F401
 
 RANDOM = "9f8a7b6c5d4e" + "3f2a1b0c9d8e7f6a5b4c"
 PASSWORD = "Winter" + "#2024x"

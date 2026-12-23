@@ -17,6 +17,7 @@ from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
 from blackscope.weakness_code import Aimed, Code, Results
 from blackscope.weakness_python_calls import ANY_ADDRESS
 from blackscope.weakness_python_rules import RULES
+from tests.apart import setUpModule  # noqa: F401
 
 
 def found(files):

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from blackscope import weakness_scan
+from tests.apart import setUpModule  # noqa: F401
 
 
 def scan(files):

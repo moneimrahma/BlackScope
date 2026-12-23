@@ -12,6 +12,7 @@ from blackscope import (
     weakness_java_sure,
 )
 from blackscope.weakness import Step, Weakness
+from tests.apart import setUpModule  # noqa: F401
 from tests.test_weakness_flow import found
 
 HEAD = """import org.springframework.web.bind.annotation.*; import java.io.*; import java.util.*;
