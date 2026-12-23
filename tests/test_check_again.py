@@ -812,6 +812,22 @@ class Ending(Loop):
         self.write("a.fictional", question + SECRET)
         self.assertIn("blackscope paste", self.show(self.again()))
 
+    def test_a_record_from_before_the_end_was_known_is_shown(self):
+        self.write("a.fictional", SECRET)
+        self.write("tests/b.fictional", SECRET)
+        self.scan()
+        for text in (SECRET, "end\n"):
+            self.write("a.fictional", text)
+            self.again()
+            report = self.again()
+            for name in ("nothing_moved", "code_changed"):
+                del report["comparison"][name]
+            for line in check_compared.markdown(report).splitlines():
+                self.assertNotIn("What has to be decided", line)
+            with patch.object(check, "_copy", return_value=""):
+                shown = [*check_compared.terminal(report), *check._next(report)]
+            self.assertIn("blackscope paste", str(shown))
+
     def test_the_loop_ends_with_what_was_not_compared(self):
         self.write("a.fictional", SECRET + "end\n")
         self.scan()

@@ -431,7 +431,7 @@ def _next(report):
         path = crypto_store.place(key, crypto_store.CHECK_TEXT)
         yield from check_compared.end_of_loop(report, name, project, path)
         return
-    if quiet and compared["nothing_moved"]:
+    if quiet and check_compared.unmoved(report):
         return
     yield ""
     yield "Next step:" if not quiet else "If you want to go on:", "bold"

@@ -59,7 +59,7 @@ STUCK = (
     "scan cannot tell which of the two it is. For each one, somebody has to decide:",
 )
 UNTOUCHED = (
-    "Nothing changed, because the code is still the same as in the first check.",
+    "Nothing changed. To the scan, the code still looks the same as in the first check.",
     "If your assistant has not worked on the text yet, start there: blackscope paste{}",
     "If it has, somebody has to decide each of these places:",
 )
@@ -197,10 +197,15 @@ def terminal(report):
         yield f"  {START_OVER}"
 
 
+def unmoved(report):
+    """Whether every result is as it was. Records from before this was kept do not say it."""
+    return report["comparison"].get("nothing_moved", False)
+
+
 def stuck(report):
     """Whether another round with the same text would probably change nothing."""
     compared = report["comparison"]
-    return compared["nothing_moved"] and bool(left(report)[0] or compared[OPEN])
+    return unmoved(report) and bool(left(report)[0] or compared[OPEN])
 
 
 def decisions(report):
