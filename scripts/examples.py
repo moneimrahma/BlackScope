@@ -9,6 +9,7 @@ command.
 
 import argparse
 import difflib
+import json
 import os
 import shutil
 import subprocess
@@ -61,13 +62,19 @@ def command(clock):
     return cli.main()
 
 
+def minutes_of_the_demo():
+    """The saved check came one minute after the last command of the demo."""
+    saved = json.loads((REPORTS / "code-check.json").read_text())["date"]
+    return (datetime.fromisoformat(saved) - START) // timedelta(minutes=1) - 1
+
+
 def generate(demo=True):
     """Return the demo's output and the example files it leads to. Without the demo, only
     the files of the check, which are the same on every system."""
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         clock = home / "clock"
-        clock.write_text("0")
+        clock.write_text("0" if demo else str(minutes_of_the_demo()))
         launcher = home / "bin/blackscope"
         launcher.parent.mkdir()
         launcher.write_text(

@@ -232,7 +232,6 @@ def assess(key, snapshot=None):
 
 
 def collect_once(key, *, confirmed):
-    require(system.complete(), "Collect requires Linux x86-64")
     _capture(key, "https", confirmed=confirmed)
 
 
@@ -246,6 +245,7 @@ def _capture(key, source, *, confirmed=False, hardened=None):
         ),
         "Separate HTTPS consent required",
     )
+    require(source != "https" or system.complete(), "Collect requires Linux x86-64")
     require(
         not any(
             os.path.lexists(folder / name) for name in ("evidence.json", "receipt.json")

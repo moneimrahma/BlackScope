@@ -19,7 +19,9 @@ SLOW = (
 
 # The first line of a description may stand between the name and the result.
 SKIPPED = re.compile(
-    r"(?m)^ *test_\w+ \((?:tests\.)?([\w.]+)\)[^\n]*(?:\n[^\n]*)? \.\.\. skipped ['\"](.*)['\"]$"
+    r"^ *test_\w+ \((?:tests\.)?([\w.]+)\)(?:(?! \.\.\. ).)*"
+    r"(?:\n(?! *test_\w+ \().*)? \.\.\. skipped (['\"])(.*)\2$",
+    re.M,
 )
 
 
@@ -63,7 +65,7 @@ def main():
                 print(text, flush=True)
                 continue
             skipped = re.findall(r"(?m)^OK (\(.*\))$", text)
-            for test, reason in SKIPPED.findall(text):
+            for test, _, reason in SKIPPED.findall(text):
                 reasons.setdefault(reason, []).append(test)
             print(f"{took:6.1f} s {tests:4} tests {module}", *skipped, flush=True)
             total += tests
