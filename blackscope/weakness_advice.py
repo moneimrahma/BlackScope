@@ -457,6 +457,8 @@ ADVICE = {
         "Find out who signs these tokens, with which algorithm, and where the key or the address of the public keys comes from.",
         (
             "Tokens without an end date stay valid forever. Give new ones an end and require it.",
+            "The addresses for issuer and audience in an example are made up. Use what the service that signs the tokens writes into iss and aud. Its settings or its documentation name both.",
+            "If your own app signs the tokens and writes no iss and aud, write both into new ones first, and require them when the old ones have run out. If you require them at once, everybody must sign in again. Check the signature, the algorithm and the end date from the start.",
             "The key belongs in the settings of the server, not in the code.",
         ),
         "Sign in as usual: it must work. Change one letter in the middle part of the token: it must be refused. Also try an expired token, and one signed with another key. "
@@ -709,14 +711,17 @@ ADVICE = {
         "Switch the check of certificates on again",
         "The app does not check that it talks to the right server.",
         "Somebody in the network between could pretend to be the other side, read passwords and data and change the answers.",
-        "Remove the setting that switches the check off. If the other side uses a certificate of its own authority, give the app that certificate to trust. Then the check still works.",
+        "Take out only the one value that switches the check off, and keep the setting around it that switches the encryption on, such as ssl or tls. If the other side uses a certificate of its own authority, give the app that certificate to trust. Then the check still works.",
         "Find out why the check was switched off. Mostly it is a certificate made by yourself or an expired one.",
         (
             "Treat passwords and tokens that were sent this way over a foreign network as known, and replace them.",
             "Look for the same setting in environment variables, Docker files and scripts.",
         ),
-        "Connect to the real service: it must work. In a test, connect to a server of your own with a certificate that the app does not know: it must be refused.",
-        ("Do not switch the check off only for some errors, such as the wrong name.",),
+        "Connect to the real service: it must work. In a test, connect to a server of your own with a certificate that the app does not know: it must be refused. Also ask a database whether the connection is encrypted. In PostgreSQL, SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid() must answer true.",
+        (
+            "Do not take out ssl or tls as a whole, also not when the connection fails after the change. Many libraries for databases then connect without encryption and say nothing.",
+            "Do not switch the check off only for some errors, such as the wrong name.",
+        ),
         ("cwe-295",),
     ),
     "use-encrypted-connection": Advice(

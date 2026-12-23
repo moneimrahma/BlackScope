@@ -256,7 +256,7 @@ user = users.find_one({"email": email})
     },
     "stop-running-input-as-command": {
         "python": fix(
-            "Give subprocess.run a list and leave out shell=True. Replace os.system and os.popen with it.",
+            "Give subprocess.run a list and leave out shell=True. Replace os.system and os.popen with it. The time limit is an example. Set it longer than the work may take, because a backup, for example, can need hours.",
             """\
 import subprocess
 
@@ -368,7 +368,7 @@ response = requests.get(address, timeout=5, allow_redirects=False)
             "aiohttp",
         ),
         "any-address": fix(
-            "Only for places where visitors must be able to name any address, for example for webhooks. The connection looks the name up, checks every address and goes to exactly the one it checked. http.client follows no redirects. Block internal addresses for this program in the network as well.",
+            "Only for places where visitors must be able to name any address, for example for webhooks. The connection looks the name up, checks every address and goes to exactly the one it checked. http.client follows no redirects. The example only sends. To read an answer, use GET, read one byte more than your limit with read(limit + 1) and refuse the answer if you get that many. Refuse a redirect, or give its full address to the same function, a few times at most. Block internal addresses for this program in the network as well.",
             """\
 import http.client
 import ipaddress
@@ -769,7 +769,7 @@ client = httpx.Client(verify=context)
             "httpx",
         ),
         "python": fix(
-            "Use ssl.create_default_context and leave check_hostname and verify_mode as they are. Do not use _create_unverified_context.",
+            "Use ssl.create_default_context and leave check_hostname and verify_mode as they are. Do not use _create_unverified_context. In a client for a database, take out only the option that switches the check off, such as ssl_cert_reqs=None in redis-py, and keep ssl=True.",
             """\
 context = ssl.create_default_context(cafile="/etc/app/company-ca.pem")
 """,
