@@ -1735,6 +1735,7 @@ class Settings(Go):
             ('RequireRole("admin"), ', "used", "check", "found"),
             ('guard.RequireRole("admin"), ', "used", "check", "found"),
             ('guard.RequireRole("member"), ', "used", "found", "found"),
+            ('RequireRole("member", "admin"), ', "used", "check", "found"),
             ("", "left", "found", "check"),
         ):
             path = f"{place}/client.go"
@@ -1749,7 +1750,7 @@ class Settings(Go):
                             import "github.com/gin-gonic/gin"
 
                             func RequireAdmin() gin.HandlerFunc { return check }
-                            func RequireRole(name string) gin.HandlerFunc { return check }
+                            func RequireRole(names ...string) gin.HandlerFunc { return check }
                             func check(c *gin.Context) { c.Next() }
                         """,
                     }
@@ -1758,6 +1759,16 @@ class Settings(Go):
                 said = {e["class"]: e["certainty"] for e in result["entries"]}
                 self.assertEqual(said["sql-injection"], first)
                 self.assertEqual(said["unsafe-transport"], second)
+                if first == "check":
+                    (asked,) = (
+                        e["question"]
+                        for e in result["entries"]
+                        if e["class"] == "sql-injection"
+                    )
+                    self.assertEqual(
+                        asked,
+                        "A check for a role was seen before this. Whom does it let in?",
+                    )
 
     def test_numbers_among_arguments_and_keys(self):
         text = """

@@ -1029,7 +1029,8 @@ ADMINS = frozenset(
 
 
 def for_admins(world):
-    """Functions that only routes with a check for administrators lead to."""
+    """Functions of which every route has a check that names administrators. Others may
+    be let in by it as well."""
     found = {}
     for route in go_routes.routes(world):
         *front, handler = route.layers or ["?"]
