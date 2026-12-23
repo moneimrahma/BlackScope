@@ -22,7 +22,7 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
-    "code-check-brief.txt": "cb37c08844b7bb060df95e017ab377622d58564f04c4ff94caaf44cdf9a6adb2",
+    "code-check-brief.txt": "f0320b074ba328941d5377c5609b2dc2689ea201242bec8257842e96294e468b",
     "code-check.json": "ed4d88b001c496a4ae217555f29b1fb8e358ba387bf147248dc1f2ae2cc2aa4e",
     "code-check.md": "331b8703f0fef6a56c2917b1d79854e9cde8ba3a0d53870e5817196df5d7f47f",
     "code-check.txt": "e8e701afae090410c86a5d40d4f26fc7a17a0b2e37edbe38e6a38d35b4064966",

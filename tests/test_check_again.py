@@ -2,6 +2,7 @@
 rather than too much. All code is fictional."""
 
 import io
+import itertools
 import json
 import os
 import random
@@ -561,6 +562,31 @@ class Hidden(Loop):
             self.assertEqual(self.counts(report), (0, 0, 1, 0))
             self.assertEqual(self.reasons(report), [check_again.MOVED])
 
+    def test_a_new_folder_of_packages_gets_a_note(self):
+        self.write("a.fictional", SECRET + "end\n")
+        self.scan()
+        (self.code / "node_modules").mkdir()
+        (self.code / "a.fictional").rename(self.code / "node_modules/a.fictional")
+        report = self.again()
+        self.assertEqual(self.counts(report), (0, 0, 0, 1))
+        self.assertIn("modules was not there last time", self.show(report))
+        self.write("b.fictional", "end\n")
+        self.assertNotIn("modules was not", self.show(self.again()))
+
+    def test_code_that_moved_while_a_part_failed_is_not_gone(self):
+        def broken(project):
+            raise KeyError("fictional")
+
+        self.write("a.fictional", SECRET + "end\n")
+        self.write("b.fictional", FILLER)
+        self.scan()
+        (self.code / "a.fictional").unlink()
+        self.write("b.fictional", FILLER + SECRET)
+        self.detect(Places(connect=broken))
+        report = self.again()
+        self.assertEqual(self.counts(report), (0, 0, 1, 0))
+        self.assertEqual(self.reasons(report), [check_again.FAILED])
+
     def test_a_folder_for_tests_hides_nothing(self):
         self.write("a.fictional", FILLER + "found xss\nend\n")
         self.scan()
@@ -842,6 +868,7 @@ class Text(Loop):
                 "Do not delete, skip or weaken a test",
                 "Do not hide anything from the next scan.",
                 "Do not make up a repair.",
+                "ask for it. Do not call a place repaired",
                 weakness_brief.RULES,
                 "\nPROBLEMS\n===",
                 "FOUND IN THE CODE",
@@ -994,6 +1021,15 @@ class Marks(unittest.TestCase):
             for line in range(1, len(new) + 1):
                 first, last = lines.before(line)
                 self.assertTrue(1 <= first <= len(old) + 1 and last <= len(old))
+
+    def test_ten_thousand_files_of_one_name_are_paired_by_their_folder(self):
+        old = [f"old/{number}/index.ts" for number in range(10_000)]
+        new = [f"new/{number}/index.ts" for number in range(10_000)]
+        start = time.process_time()
+        most = check_again.MOST_PAIRS
+        pairs = {*itertools.islice(check_again._likely(old, new), most)}
+        self.assertLess(time.process_time() - start, 5)
+        self.assertLessEqual({*zip(old, new, strict=True)}, pairs)
 
     def test_long_and_repeating_files_take_little_time(self):
         start = time.process_time()

@@ -133,8 +133,9 @@ assistant may see it.
 
 - **An answer closes nothing.** If your assistant says that a place is protected, the question
   stays until the code shows it. You can [reject it yourself](#follow-the-fixes).
-- **Something was left out.** If code moved to a folder that BlackScope does not read, or among
-  the tests, its results are not called gone.
+- **Something was left out.** If a file is no longer there and a folder for copies of foreign code,
+  such as `vendor`, has more in it, or if code moved among the tests, its results are not called
+  gone. A new folder of installed packages, such as `node_modules`, gets a note only.
 - **Several places in one result.** Some questions stand for several places. When the first one is
   repaired, the next one appears. It is listed as still there, with a note.
 - **Unclear cases** say so. BlackScope recognizes lines by short marks without quoted text and
