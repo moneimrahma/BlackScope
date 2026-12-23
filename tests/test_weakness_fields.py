@@ -3095,6 +3095,15 @@ class Certain(Case):
         )
         self.found(base, "routes/users.js", marked, (EXPOSED, "check", 5))
 
+    def test_comment_that_only_gives_an_example_changes_nothing(self):
+        base = {**self.BASE, "index.js": self.APP}
+        for note in ("See https://example.com/users", "Such as a list, for example"):
+            with self.subTest(note):
+                text = self.USERS.replace(
+                    "router.get", f"// {note}\n        router.get"
+                )
+                self.found(base, "routes/users.js", text, (EXPOSED, "found", 5))
+
     def test_folder_of_examples_is_a_question(self):
         app = self.APP.replace("./routes", "./examples")
         self.found(

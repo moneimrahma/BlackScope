@@ -9,6 +9,7 @@ it is known to come from a request, so a function that nobody calls with input s
 nothing. What this cannot see is not reported.
 """
 
+import itertools
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -290,7 +291,8 @@ def around(path, content):
     else:
         names = {stem(t) for t in SCRIPT_LOADS.findall(content)}
     samples = tuple(
-        content.count(b"\n", 0, m.start()) + 1 for m in SAMPLE.finditer(content)
+        content.count(b"\n", 0, m.start()) + 1
+        for m in itertools.islice(SAMPLE.finditer(content), 100)
     )
     names = {n.decode("utf-8", "replace").lower() for n in names}
     if SERVES.search(content):
@@ -323,7 +325,7 @@ SERVES = re.compile(
     rb"\.listen\(|NestFactory\.create|uvicorn\.run\(|\bapp\.run\(|createServer\("
 )
 SAMPLE = re.compile(
-    rb"(?i)(?:#|//|/\*|^[ \t]*\*)[^\n]{0,80}?\b(?:examples?|sample|demo(?:nstration)?|deprecated"
+    rb"(?i)(?:#|(?<!:)//|/\*|^[ \t]*\*)[^\n]{0,80}?\b(?:(?<!for )examples?(?!\.\w)|sample|deprecated"
     rb"|unused|not used|no longer used|never called|dead code)\b",
     re.MULTILINE,
 )
