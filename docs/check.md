@@ -27,7 +27,7 @@ confirmation. `show` prints a saved result again. Its ID is the first word of th
 | Debug mode, and unsafe settings for cookies and other sites | Python, JavaScript, TypeScript and settings files. In Go only cookies and other sites |
 | Containers, workflows, database rules and headers | Dockerfiles, Compose, Kubernetes, GitHub Actions, SQL, Firebase and settings of web servers and hosts |
 | Packages with published advisories | [Lock files](dependencies.md), after you downloaded the advisories |
-| Cryptography that is outdated or that a quantum computer could break | [Its own guide](crypto-scan.md) |
+| Cryptography that is outdated or that a quantum computer could break | The same five languages, inside one file only, and settings, certificates and keys. It has [its own guide](crypto-scan.md) |
 
 Some kinds are only ever [questions for a person](#read-the-result), because the code alone
 does not show whether they are meant to be so:
@@ -61,9 +61,8 @@ place before you change it.
 | `low` | It makes other attacks harder |
 
 A check of the sign-in, the owner or the role can stand where BlackScope does not see it, so
-its absence is a question. First come the places where other routes ask before
-they touch the same records and this one does not. Without such a route the severity is one
-step lower. A check that is written but never runs is a problem and no question.
+its absence is a question. First come the places where other routes ask before they touch the
+same records and this one does not. Without such a route the severity is one step lower. A check that is written but never runs is a problem and no question.
 
 The report states the reason for each severity. There is no score, and no result does not
 mean that nothing is there. Results in test code are counted and listed apart.
