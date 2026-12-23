@@ -39,6 +39,10 @@ from .crypto_flow import (
 MAKERS = ("__init__", "__new__", "__post_init__", "constructor")
 MAX_WORD = 200
 
+# Whether crypto_project follows cryptography from file to file. That takes many times as
+# long in some projects, also in small ones, so each file is followed alone for now.
+ACROSS_FILES = False
+
 
 @dataclass(slots=True)
 class Part:
@@ -83,6 +87,15 @@ class Outline:
     package: str | None = None
     # What a reader needs to know about the other files. Only crypto_java uses it.
     given: object = None
+
+
+def told(flow, make):
+    """What an Analysis says to other files: make() gives the outline of this one. flow
+    is None if nothing in the file can be a use."""
+    if not ACROSS_FILES:
+        return ()
+    more = (tuple(flow.wanting), flow.carried()) if flow else ()
+    return make(), *more
 
 
 def outline(body, package=None, words=(), outward=True):

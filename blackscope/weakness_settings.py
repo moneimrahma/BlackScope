@@ -52,7 +52,8 @@ class Facts:
     schemas: list | None = None
     sandbox: tuple | None = None  # where code starts a browser without it
     image: bool = False  # a Dockerfile
-    user: bool = False  # starts the containers as a user that is not root
+    user: bool = False  # a host that starts no container as root
+    pods: bool = False  # starts some container as a user that is not root
     users: set = field(default_factory=set)  # the same for the images of Dockerfiles
     drops: str | None = None  # whether a start script changes the user
     library: str | None = None  # if the file decides it and not the kind
@@ -107,6 +108,7 @@ def read(file):
         facts.sandbox
         or facts.image
         or facts.user
+        or facts.pods
         or facts.users
         or facts.drops
         or facts.spots
@@ -149,7 +151,7 @@ def _read(facts, file, path, name):
         facts.drops = containers.script(_text(file))
         return True
     if TASK.fullmatch(name):
-        facts.user = bool(TASK_USER.search(file.content))
+        facts.pods = bool(TASK_USER.search(file.content))
         return True
     if name.endswith(YAML):
         return _yaml(facts, file, path)
@@ -215,8 +217,8 @@ def _yaml(facts, file, path):
     source = _text(file)
     documents, whole = read_yaml(source)
     if maybe and not flow:
-        facts.user = named or containers.pod_user(documents)
-        if not whole and not facts.user:
+        facts.pods = containers.pod_user(documents)
+        if not whole and not facts.pods:
             facts.users.add("")  # Whom the line is for is not known.
     if not whole and CHART.search(source) and not flow:
         return False
@@ -343,6 +345,10 @@ def _root(facts):
     live = [found for path, found in facts.items() if not for_development(path)]
     everywhere = any(found.user for found in live)
     named = set().union(*(found.users for found in live))
+    if any(found.pods for found in live):
+        # Only with a single image it is clear whose user that is.
+        single = [path for path in images if not for_development(path)]
+        named |= set(single) if len(single) == 1 else {""}
     for path, found in images.items():
         if everywhere or path in named:
             found.spots = [spot for spot in found.spots if spot.kind != ROOT]

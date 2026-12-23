@@ -18,8 +18,9 @@ blackscope show ID
 
 `check` reads the code in one directory and says what is unsafe, how to fix it and what to
 do first. `--confirm-permission` states that you own the code or may review it. Nothing in
-the directory is run or changed, and no network is used. `show` prints a saved summary
-again. The exit code is 0 for a finished check, whatever it found.
+the directory is run or changed, and no network is used unless you give and confirm a
+[GitHub address](github.md). `show` prints a saved summary again. The exit code is 0 for a
+finished check, whatever it found.
 
 | Option | Use |
 | --- | --- |
