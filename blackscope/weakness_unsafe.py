@@ -100,6 +100,7 @@ SET_BY_NAME = (
     "no-cross-site-protection",
     "any-origin-with-credentials",
     "signing-key-in-code",
+    "debug-on",
 )
 NEVER_READ = "Does a connection of this project really use this setting?"
 READ_ONLY = "Is the answer trusted, for example as code or settings?"
@@ -2756,7 +2757,7 @@ USED_SETTING = re.compile(r"\$\{?(\w{3,100})")
 
 # Settings of Flask and Django, to which several files can give a value.
 OPTION = re.compile(
-    r"(?i)(?<!\w)(secret_key|session_cookie_(?:secure|httponly)|wtf_csrf_(?:enabled|check_default)|"
+    r"(?i)(?<!\w)(debug|secret_key|session_cookie_(?:secure|httponly)|wtf_csrf_(?:enabled|check_default)|"
     r"cors_origins|cors_allow_credentials|cors_allow_all_origins|cors_origin_allow_all)"
     r"(?!\w)[\"']?\]?\s{0,9}(?:=(?!=)|:)"
 )
