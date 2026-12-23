@@ -39,9 +39,9 @@ to the last. Do not wait between the steps.
   "repair". Leave these places as they are, go on with the others, and ask everything together
   at the end. Where a rule says stop or wait, it means that place only. Use plain words,
   because the user may not know about security, and say what you advise.
-- One of these rules is about who may see or change something, "if the code does not already say
-  it". If the routes beside a place ask for the sign-in, the code says it: add the same check
-  and name it in your report. Which user may see which record is a question for the user,
+- One of these rules is about who may see or change something, "if the code does not already
+  say it". If the routes beside a place ask for the sign-in, the code says it: add the same
+  check and name it in your report. Which user may see which record is a question for the user,
   unless the code says that too.
 - If the tests of the project do not run, say so, and test what you change in another way. What
   you cannot do from the code, such as reading the logs of the running app, goes on the list
