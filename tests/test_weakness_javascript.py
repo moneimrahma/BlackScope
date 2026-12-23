@@ -980,22 +980,37 @@ class Inside(Flow):
         calls, call = [], weakness_flow.Flow.call
 
         def count(flow, *given):
-            calls.append(given)
+            calls.append(flow.limit)
             return call(flow, *given)
 
-        late = lambda flow: flow.limit * (2 if len(calls) > 20 else 0)  # noqa: E731
-        text = "function show(a) {\n  document.body.innerHTML = location.hash\n"
-        text += "  go(a)\n" * 500 + "}\n"
-        with (
-            patch.object(weakness_flow.Flow, "call", count),
-            patch.object(weakness_flow.Flow, "elapsed", late),
+        text = "function show(a) {\n" + "  go(a)\n" * 500
+        text += "  document.body.innerHTML = location.hash\n}\n"
+        gap = [("a.js", "too-complex")]
+        # In the second turn the results of the first one stay, as questions.
+        for limit, entries, gaps in (
+            (weakness_flow.FIRST, [], gap),
+            (weakness_flow.SECONDS, [("xss", 502, "check")], []),
         ):
-            result = scan({"a.js": text})
-        self.assertLess(len(calls), 40)
-        self.assertEqual(
-            [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
-            [("a.js", "too-complex")],
-        )
+            calls.clear()
+            late = lambda flow: flow.limit * (2 if calls.count(limit) > 20 else 0)  # noqa: B023, E731
+            with (
+                self.subTest(limit=limit),
+                patch.object(weakness_flow.Flow, "call", count),
+                patch.object(weakness_flow.Flow, "elapsed", late),
+            ):
+                result = scan({"a.js": text})
+                self.assertLess(calls.count(limit), 40)
+                self.assertEqual(
+                    [
+                        (e["class"], e["line"], e["certainty"])
+                        for e in result["entries"]
+                    ],
+                    entries,
+                )
+                self.assertEqual(
+                    [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+                    gaps,
+                )
 
     def test_long_objects_leave_room_for_input(self):
         fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
