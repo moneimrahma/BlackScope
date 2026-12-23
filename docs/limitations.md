@@ -60,6 +60,10 @@ This page lists the important limits in one place. Each links to the detail.
   others reach.
 - `DEBUG = True` of Django stands under "Fix" even if another settings file of the same program
   sets it to `False`. If the live server uses that other file, the result is wrong.
+- Two settings of containers stand under "Fix" although something outside can change them: a
+  container that runs as root, even if Terraform or `docker run --user` sets another user, and
+  an open port of a database, even if a second Compose file closes it again. Check what the live
+  server really uses.
 - A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
   questions and probable weaknesses can be missing, even an injection. The report then says that
   it is incomplete and how many results it did not keep, but not of which kind. Fix what it

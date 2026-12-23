@@ -131,7 +131,8 @@ scanner, and no person checked it.
 harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)
 and missed 141. Only 70 of the 252 stood under "Fix". The other 182 were something to check. The
 252 include 21 of 22 packages with a known weakness. The check also reported 6 of the harmless
-places. **OPEN: the second scoring, on the repaired commit.** It was weakest here:
+places. After the repair, at `a1f49c7`, it reported the same places, but three open database
+tables moved from "Fix" to the questions, which makes 67 and 185. It was weakest here:
 
 | Kind | Reported |
 | --- | --- |
