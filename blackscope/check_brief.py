@@ -35,10 +35,15 @@ to the last. Do not wait between the steps.
   and line that stops it. If nothing does, or if you are not sure, repair it.
 - OPEN QUESTIONS: look for the answer in the code. Give it with the file and line where you
   found it. If there is no protection, repair the place.
-- Some changes need a yes from the user first. The rules below name them. Leave these places
-  as they are, go on with the others, and ask everything together at the end. Where a rule
-  says stop or wait, it means that place only. Use plain words, because the user may not know
-  about security, and say what you advise.
+- Some changes need a yes from the user first. The rules below name them, and they come before
+  "repair". Leave these places as they are, go on with the others, and ask everything together
+  at the end. Where a rule says stop or wait, it means that place only. Use plain words,
+  because the user may not know about security, and say what you advise.
+- A sign-in check that the routes beside a place already have is a repair, not a question. Who
+  may see which record is a question, unless the code already says it.
+- If the tests of the project do not run, say so, and test what you change in another way. What
+  you cannot do from the code, such as reading the logs of the running app, goes on the list
+  for the user. So does every change that could stop the running app: name it first.
 
 WHAT MUST NOT HAPPEN
 
@@ -48,8 +53,9 @@ WHAT MUST NOT HAPPEN
   not mark it as generated, as a test or as code of somebody else, so that a place is no
   longer reported.
 - Do not make up a repair. Use no function, setting or version that you did not find in the
-  installed package or its documentation. Do not call a place repaired if you did not change
-  and test it. If you do not know how, say so.
+  installed package or its documentation. If an example needs a value that the project does not
+  have, such as its own address, ask for it. Do not call a place repaired if you did not
+  change and test it. If you do not know how, say so.
 - An explanation closes nothing. Either the code changes, or you name the file and line of
   the protection that is already there.
 """
@@ -132,7 +138,7 @@ def _head(report, parts, crypto):
     if not parts and not crypto and not _open(report):
         return text
     text += f"\n{TASK}\nORDER OF THE WORK\n\n"
-    text += "The name of a file stands for the same step alone, in the folder of the report.\n"
+    text += "The user has each step as a file of its own too. You do not need these files.\n"
     count = 0
     for name, steps in parts:
         text += f"\n{PARTS[name][0]}\n"

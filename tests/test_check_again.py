@@ -868,6 +868,7 @@ class Text(Loop):
                 "Do not delete, skip or weaken a test",
                 "Do not hide anything from the next scan.",
                 "Do not make up a repair.",
+                "ask for it. Do not call a place repaired",
                 weakness_brief.RULES,
                 "\nPROBLEMS\n===",
                 "FOUND IN THE CODE",
