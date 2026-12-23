@@ -105,6 +105,7 @@ ASKED = {
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
 MAX_NAMED = 5  # other places in the note of one question
+MAX_LATE = 40  # the same for places that the time ended for
 # The scan stops a detector after 60. What was found until then is kept. Reading the
 # units of all files is part of both.
 SECONDS = 54
@@ -588,26 +589,26 @@ class Flow:
 
     @staticmethod
     def grouped(found):
-        """One question for each stored value, check or library that is not known, and
-        one for all that only administrators reach."""
+        """One question for each stored value, check or library that is not known, one
+        for all that only administrators reach and one for all that the time ended for."""
         kept, same = [], defaultdict(list)
         for one in found:
             key = one.rule, one.subject, one.question
-            if one.question == ADMIN:
-                same[one.rule, None, ADMIN].append(one)
+            if one.question in (ADMIN, NO_TIME):
+                same[one.rule, None, one.question].append(one)
             else:
                 (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             others = {(e.path, e.line) for e in entries} - {(first.path, first.line)}
             note = "The same value gets into such a call at "
-            if first.question in (UNPROVEN, CHANGED, ADMIN):
+            if first.question in (UNPROVEN, CHANGED, ADMIN, NO_TIME):
                 note = "The same question stands at "
             more = len(others)
             note += "one other place" if more == 1 else f"{more} other places"
             # The note also goes to coding assistants, so an unusual name is only counted.
             named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
-            if named := named[:MAX_NAMED]:
+            if named := named[: MAX_LATE if first.question == NO_TIME else MAX_NAMED]:
                 note += f": {', '.join(named)}"
                 note += f" and {more - len(named)} more" if more > len(named) else ""
             kept.append(replace(first, note=f"{note}.") if more else first)
