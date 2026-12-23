@@ -25,7 +25,7 @@ EXAMPLE_DIGESTS = {
     "code-check-brief.txt": "c4877d483cfdb8bb750b75d7a17f61f0d708c9254342f274513a08ef589e91a1",
     "code-check.json": "ed4d88b001c496a4ae217555f29b1fb8e358ba387bf147248dc1f2ae2cc2aa4e",
     "code-check.md": "331b8703f0fef6a56c2917b1d79854e9cde8ba3a0d53870e5817196df5d7f47f",
-    "code-check.txt": "e8e701afae090410c86a5d40d4f26fc7a17a0b2e37edbe38e6a38d35b4064966",
+    "code-check.txt": "7edfd40b9dda1cc567d3f4c94ffed3bf5c8d6d92e3de61efdf204924a82ae322",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",
     "findings.json": "b4be075fb9d3f01e720b19450bbb30fcc6cc5e3cec4db8ebbf66c20b1a54e08e",

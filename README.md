@@ -72,8 +72,10 @@ clean up. To look before you install, open the example reports:
 Start with the small fictional shop that comes with BlackScope:
 
 ```sh
-blackscope check examples/code_check --confirm-permission
+cd examples/code_check
+blackscope check . --confirm-permission
 blackscope paste
+cd ../..
 ```
 
 `paste` prints one text. Paste it into Claude Code, Cursor or another coding assistant that has your

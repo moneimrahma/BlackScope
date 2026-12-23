@@ -25,7 +25,8 @@ give and confirm a [GitHub address](github.md). `show` prints a saved summary ag
 code is 0 for a finished check, whatever it found.
 
 `paste` prints only the text that tells your coding assistant to fix everything, so you can send
-it to the clipboard. `paste ID` prints that of an older check. `again` checks the same project once
+it to the clipboard. It takes the last check of the project whose folder you are in. `paste ID`
+prints the text of any other check. `again` checks the same project once
 more and says [what is new, still there or gone](check.md#what-the-comparison-says).
 
 | Option of `check` | Use |

@@ -5,7 +5,8 @@ probably a weakness, what only you can answer, and what was not read. It is offl
 nothing and never runs your code.
 
 ```sh
-blackscope check DIRECTORY --confirm-permission
+cd DIRECTORY
+blackscope check . --confirm-permission
 blackscope paste
 blackscope again --confirm-permission
 ```
@@ -135,7 +136,9 @@ assistant may see it.
   stays until the code shows it. You can [reject it yourself](#follow-the-fixes).
 - **Something was left out.** If a file is no longer there and a folder for copies of foreign code,
   such as `vendor`, has more in it, or if code moved among the tests, its results are not called
-  gone. A new folder of installed packages, such as `node_modules`, gets a note only.
+  gone. For folders that are never read, such as `node_modules` or `.next`, and for files that
+  the last check could not read either, there is only a note with their names. Code that moved from
+  the program into a shell script is called gone, because the scan does not follow an input there.
 - **Several places in one result.** Some questions stand for several places. When the first one is
   repaired, the next one appears. It is listed as still there, with a note.
 - **Unclear cases** say so. BlackScope recognizes lines by short marks without quoted text and
@@ -143,14 +146,16 @@ assistant may see it.
 - **After an update of BlackScope** old results cannot be compared where its rules may differ.
   A new `blackscope check` starts afresh.
 
-**Nothing left is not the same as safe.** In our own test with three
-small apps, 23 of 93 planted weaknesses were still open when everything that BlackScope had
-reported was repaired. It often misses a record that is not tied to its owner, a missing check
+**Nothing left is not the same as safe.** In our own test with three small apps, 23 of 93
+planted weaknesses were still open when everything that BlackScope had reported was repaired. It often misses a record that is not tied to its owner, a missing check
 of the sign-in or the role, and a price that the browser sends. Check yourself who may read and
 change each record, and try your app as two different users.
 
-`again` takes the project whose folder you are in, or else the last one you checked. Name a
-directory to choose another. For a [GitHub address](github.md), your assistant's changes must be
+`paste` prints the text for the project whose folder you are in. Elsewhere it refuses, so that the
+weaknesses of one project do not reach the assistant of another. `blackscope paste ID` prints the
+text of any check, also of a GitHub address. The summary of the check shows that command. `again` takes the project whose folder you are in, or else the last one you
+checked. Name a directory to choose another. A time that you set with `--delete-by` holds for the
+new check too. For a [GitHub address](github.md), your assistant's changes must be
 on GitHub first, and the download needs its own confirmation each time. If you used
 `--track`, the same findings record is used again.
 
@@ -208,4 +213,6 @@ report names the files where something was cut.
 BlackScope is built for projects of up to about 2,000 files. Far larger ones are read only in
 part and [can need several GiB of memory](limitations.md#code-scan).
 
-What meets a limit is listed as not read, or read only in part, and the check goes on.
+What meets a limit is listed as not read, or read only in part, and the check goes on. The
+comparison of `again` has no time limit. It can take minutes if many files with tens of thousands
+of lines got another name.

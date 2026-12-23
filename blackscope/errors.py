@@ -177,6 +177,10 @@ REASONS = {
         "BlackScope keeps no usable check of that project. A check that was deleted, withdrawn or has expired does not count.",
         "Start with: blackscope check DIRECTORY --confirm-permission",
     ),
+    "There is no check of this folder": (
+        "paste prints the text of the project whose folder you are in, so that the text of another project does not reach the wrong assistant.",
+        "Go to the folder of the project, or name the check: blackscope paste ID. The summary of a check begins with its ID.",
+    ),
     "Name the directory to check again": (
         "The path of that project has unusual characters, so BlackScope does not guess it.",
         "blackscope again DIRECTORY --confirm-permission",

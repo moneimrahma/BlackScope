@@ -10,6 +10,7 @@ import re
 import time
 import unittest
 from contextlib import chdir, redirect_stdout
+from datetime import timedelta
 from unittest.mock import patch
 
 from blackscope import (
@@ -112,6 +113,7 @@ class Loop(Checked):
     def setUp(self):
         super().setUp()
         (self.code / "app.py").unlink()
+        self.enterContext(chdir(self.code))
         self.detect(Places())
 
     def again(self, *args):
@@ -575,16 +577,48 @@ class Hidden(Loop):
             self.assertEqual(self.counts(report), (0, 0, 1, 0))
             self.assertEqual(self.reasons(report), [check_again.MOVED])
 
-    def test_a_new_folder_of_packages_gets_a_note(self):
+    def test_a_note_names_what_is_never_read(self):
+        def notes(report):
+            self.assertEqual(self.counts(report), (0, 0, 0, 1))
+            return " ".join(report["comparison"]["remarks"])
+
+        for name in ("node_modules", ".next", ".git"):
+            (self.code / name).mkdir()
+            self.write("a.fictional", SECRET + "end\n")
+            self.scan()
+            (self.code / "a.fictional").rename(self.code / name / "a.fictional")
+            self.assertRegex(notes(self.again()), rf"cannot see it: .*{name}")
+        self.assertNotIn("cannot see it", self.show(self.again()))
+        # Code cut out of a file that stays, put into one that was never read.
+        self.write("a.fictional", SECRET + "end\n")
+        self.write("large.fictional", LARGE)
+        self.scan()
+        self.write("a.fictional", "end\n")
+        text = notes(self.again())
+        self.assertIn("cannot see it: large.fictional, .git, .next, node_mod", text)
+
+    def test_a_key_in_a_file_that_was_not_read_is_not_gone(self):
+        self.detect(*REAL)
+        value = "fk_live_" + "9fQ2xLr7Tn4VbW8sKd3Zp6Yh"
+        self.write("a.py", f'MAIL_API_KEY = "{value}"\n')
+        self.assertEqual(len(self.scan()["items"]), 1)
+        self.write("a.py", "end = 1\n")
+        for name, content in (("new.py", LARGE), ("start.sh", LARGE)):
+            self.write(name, content)
+            for _ in range(2):
+                report = self.again()
+                self.assertEqual(self.counts(report), (0, 0, 1, 0), name)
+                self.assertNotIn("Nothing is left", self.show(report))
+            (self.code / name).unlink()
+
+    def test_a_key_is_looked_for_in_broken_code_too(self):
         self.write("a.fictional", SECRET + "end\n")
         self.scan()
-        (self.code / "node_modules").mkdir()
-        (self.code / "a.fictional").rename(self.code / "node_modules/a.fictional")
+        self.write("a.fictional", "end\n")
+        self.write("app.py", "def broken(:\n")
         report = self.again()
+        self.assertFalse(report["complete"])
         self.assertEqual(self.counts(report), (0, 0, 0, 1))
-        self.assertIn("modules was not there last time", self.show(report))
-        self.write("b.fictional", "end\n")
-        self.assertNotIn("modules was not", self.show(self.again()))
 
     def test_code_that_moved_while_a_part_failed_is_not_gone(self):
         def broken(project):
@@ -755,9 +789,10 @@ class Commands(Loop):
         self.assertIn("--confirm-permission", self.errors)
         self.assertEqual(len(crypto_store.folders()), 1)
         self.call("revoke", key)
-        for command in (("again", "--confirm-permission"), ("paste",)):
-            self.call(*command, code=2)
-            self.assertIn("no usable check", self.errors)
+        self.call("again", "--confirm-permission", code=2)
+        self.assertIn("no usable check", self.errors)
+        self.call("paste", code=2)
+        self.assertIn("There is no check of this folder", self.errors)
 
     def test_a_withdrawal_during_the_scan_saves_nothing(self):
         self.write("a.fictional", "found xss\n")
@@ -844,11 +879,45 @@ class Commands(Loop):
         first = self.scan()
         text = self.brief(first)
         self.assertEqual(self.call("paste"), text)
-        self.assertEqual(self.errors, "")
+        self.assertRegex(
+            self.errors, rf"\AThe text for {self.code}, checked .{{16}} UTC\n\Z"
+        )
         self.write("a.fictional", "found xss\n" + SECRET)
         second = self.again()
         self.assertEqual(self.call("paste"), self.brief(second))
         self.assertEqual(self.call("paste", first["record_id"]), text)
+
+    def test_the_text_of_another_project_needs_its_id(self):
+        self.write("a.fictional", "found xss\n")
+        first = self.scan()
+        other = self.home / "other"
+        (other / "deep").mkdir(parents=True)
+        with chdir(other / "deep"):
+            self.assertEqual(self.call("paste", code=2), "")
+            self.assertIn("There is no check of this folder", self.errors)
+            self.assertIn(f"blackscope paste {first['record_id']}\n", self.show(first))
+            self.assertEqual(self.call("paste", first["record_id"]), self.brief(first))
+            self.assertIn(f"The text for {self.code}, checked", self.errors)
+        (other / "b.fictional").write_text("found ssrf\n")
+        self.call("check", other, "--confirm-permission")
+        self.call("check", self.home, "--confirm-permission")
+        with chdir(other / "deep"):
+            self.assertIn('"b.fictional"', self.call("paste"))
+            self.assertIn(f"The text for {other}, checked", self.errors)
+
+    def test_the_end_that_somebody_set_does_not_move(self):
+        def grant(report):
+            return check.workflow.validate(report["record_id"])[1]["authorization"]
+
+        self.write("a.fictional", "found xss\n")
+        for report in (self.scan(), self.again()):
+            start = check.timestamp(grant(report)["starts"])
+            end = check.stamp(start + timedelta(days=30))
+            self.assertEqual(grant(report)["expires"], end)
+        for hours in (2, 24 * 90):
+            end = check.stamp(check.now() + timedelta(hours=hours))
+            for report in (self.scan("--delete-by", end), self.again(), self.again()):
+                self.assertEqual(grant(report)["expires"], end)
 
     def test_the_clipboard_is_offered_only_where_it_exists(self):
         self.write("a.fictional", "found xss\n")
