@@ -139,9 +139,10 @@ weakest here:
 An input that seems to reach a dangerous call is not called a problem, but probably a weakness
 that you must check. Read each result at its place before you act on it.
 
-**Size.** BlackScope is built for projects of up to about 2,000 files. Those we tried took up to
-32 seconds and 371 MiB of memory. Far larger ones are read only in part, and [can need several
-GiB](docs/capabilities.md#measured-time-and-memory). The report lists what was not read.
+**Size.** BlackScope is built for projects of up to about 2,000 files. They typically take less
+than a minute and less than 1 GiB of memory, sometimes somewhat more. Very large ones are read
+only in part and [can need several GiB](docs/capabilities.md#measured-time-and-memory). The
+report lists what was not read.
 
 **Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:

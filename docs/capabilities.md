@@ -99,6 +99,7 @@ Memory is that of all processes together. One run each:
 | 19,793 | Python and TypeScript | 250 s | 4.7 GiB | 7,998 |
 
 The last row is the whole command. The others are reading and judging without writing the
-report. In the last project, one part of the check did not finish. With one process, the first
+report. Other projects of the same size can need more: 2,000 generated files took 1.2 GiB with
+an earlier state, `578802b`, and two large real projects 2.4 and 3.0 GiB. In the last project, one part of the check did not finish. With one process, the first
 three took 0.8, 10.9 and 54.5 seconds and gave the same result. The largest ones meet time
 limits, so [two runs can differ](check.md#speed-and-limits) there.
