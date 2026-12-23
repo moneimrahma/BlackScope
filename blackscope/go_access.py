@@ -1038,7 +1038,7 @@ def for_admins(world):
         passed = [*go_routes.chain(route)[0], *front]
         said = {word for item in passed for word in named(item)}
         for item in passed:
-            for arg in () if isinstance(item, str) else getattr(item, "args", ()):
+            for arg in getattr(item, "args", ()):  # also of what is imported
                 if isinstance(arg, go.Text):
                     said |= tokens(arg.value or "")
         only = bool(said & ADMINS or any(ADMINS & {*words(w)} for w in said))

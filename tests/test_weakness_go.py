@@ -1698,6 +1698,7 @@ class Settings(Go):
                 "database/sql"
 
                 "github.com/gin-gonic/gin"
+                "guards.example/guard"
                 "shop.example/app/used"
             )
 
@@ -1732,6 +1733,8 @@ class Settings(Go):
             ("", "used", "found", "found"),
             ("RequireAdmin(), ", "used", "check", "found"),
             ('RequireRole("admin"), ', "used", "check", "found"),
+            ('guard.RequireRole("admin"), ', "used", "check", "found"),
+            ('guard.RequireRole("member"), ', "used", "found", "found"),
             ("", "left", "found", "check"),
         ):
             path = f"{place}/client.go"
