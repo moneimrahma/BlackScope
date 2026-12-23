@@ -123,6 +123,7 @@ MAX_APART = 30  # lines
 MANY = "(many)"
 MAX_PASSED = 500
 MAX_KINDS = 4
+MANY_KEYS = "Is this a real key, or an example? Keys of many services stand here."
 ADDRESS_LIKE = frozenset(
     "url uri host endpoint server address base origin site link".split()
 )
@@ -2716,7 +2717,8 @@ def connect(project):
         if seen.text == DEBUGGER and posixpath.basename(path) not in started:
             seen = replace(seen, certainty=CHECK, text=STARTED)
         if len(kinds) > MAX_KINDS and api in kinds:
-            continue  # Nobody has a key of every service. These test a search for keys.
+            # Few have a key of so many services. These may test a search for keys.
+            seen = replace(seen, certainty=CHECK, text=MANY_KEYS)
         # The same question about a whole folder or project is asked once.
         group = {
             "secret.private-key": posixpath.dirname(path),
@@ -2729,9 +2731,13 @@ def connect(project):
             group = posixpath.dirname(path)
         if seen.text == NEARBY:
             group = path
+<<<<<<< ours
         if seen.name:
             group = seen.name  # The same variable in several Compose files.
         if group is not None and seen.certainty == CHECK:
+=======
+        if group is not None and seen.certainty == CHECK and seen.text != MANY_KEYS:
+>>>>>>> theirs
             told[api, group] += 1
             if told[api, group] > (3 if api in ASKED_AGAIN else 1):
                 continue

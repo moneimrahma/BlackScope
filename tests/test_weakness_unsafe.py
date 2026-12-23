@@ -330,7 +330,8 @@ class Secrets(Case):
             "glpat-" + "q7Zt3Lm9Xc2Vb8Nk4Rw6",
         )
         files = {f"a{i}.ts": f'f("{kind}");' for i, kind in enumerate(kinds)}
-        self.silent(files)
+        result = found(files)
+        self.assertEqual([entry[3] for entry in result], ["check"] * 5)
         del files["a4.ts"]
         self.assertEqual(len(found(files)), 4)
 
