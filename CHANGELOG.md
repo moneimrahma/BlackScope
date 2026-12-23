@@ -44,6 +44,11 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   replaced or added, or a size is changed in a branch.
 - A TLS cipher list that is made longer in the code keeps the names it had, and `!kRSA` and
   similar parts take out what they exclude.
+- `check` asks about debug mode in Django and Flask if another line or file sets it too. It
+  reports `curl -k` to another computer even if an option or a header names this one, and a
+  cookie without protection even if the file sets `secure` for something else.
+- In a project with more than 10,000 results, each kind of result keeps a share of the places.
+- A group of packages in the terminal shows the one with the most serious advisory.
 - A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4
   itself refused, because its report also names the findings record with those results.
 

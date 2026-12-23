@@ -41,8 +41,7 @@ The kind decides in [which part of the result](#read-the-result) it stands:
   random numbers.
 
 Things of the first kind can be questions too, if something in the code speaks against them, or
-if another file or a later step can change them. This is not noticed everywhere, for example not
-for debug mode.
+if another file or a later step can change them. This is not noticed everywhere.
 
 It knows the forms it has rules for and misses others. [Known gaps and
 mistakes](limitations.md#code-scan) are listed.

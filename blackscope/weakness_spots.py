@@ -132,13 +132,49 @@ UNCHECKED |= {
 }
 SET = re.compile(r"(?<![\w$])([A-Z][A-Z_]{4,40})=[\"']?(\w+)")
 PLAIN = re.compile(r"[\s\"']http://(?!localhost|127\.|\[::1|0\.0\.0\.0|\$)")
-HERE = re.compile(
-    r"(?:https?://|\s)[\"']?(?:(?:[\w-]+\.)*localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?![\w.-])|"
-    r"\s--(?:resolve|connect-to)[\s=]+[\"']?[^\s\"']*:(?:localhost|127\.0\.0\.1|\[?::1)(?![\w.])"
+LOCAL = r"(?:(?:[\w-]+\.)*localhost|127\.0\.0\.1|\[?::1\]?|0\.0\.0\.0)(?![\w.-])"
+HERE = re.compile(rf"(?:https?://|(?<!:)\s)[\"']?{LOCAL}")
+# Values that a call only sends or stores. An address in them is not the one it asks.
+PASSED = {
+    "curl": re.compile(
+        r"(\s(?:-[a-zA-Z]*[AbcdeFHKoTuwx]|--(?:header|data[a-z-]*|referer|user-agent|form|"
+        r"cookie|output|user|proxy|write-out))[\s=]+)(?:\"[^\"]*\"|'[^']*'|[^\s\"']+)"
+    ),
+    "wget": re.compile(
+        r"(\s(?:-[OU]|--(?:header|referer|user-agent|post-data|output-document))[\s=]+)"
+        r"(?:\"[^\"]*\"|'[^']*'|[^\s\"']+)"
+    ),
+}
+ASKED = re.compile(
+    r"(?i)(https?)://(?:[^\s/@\"']*@)?(\[[^\]\s]*\]|[^\s\"'/:?#\\]+)(?::([^\s\"'/?#\\]+))?"
+)
+# curl can be told where a name leads: --resolve name:port:address
+LED = re.compile(
+    r"\s--(?:resolve|connect-to)[\s=]+[\"']?\+?([^\s\"':]*):([^\s\"':]*):" + LOCAL
 )
 # Only an address that is written out shows that the call leaves the machine.
 AWAY = re.compile(r"https://[\w-]+(?:\.[\w-]+)+(?=[:/?\s\"']|\Z)")
 SHELL = re.compile(r"\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?=\s|\Z)")
+
+
+def here(tool, part):
+    """Whether a command only asks this computer."""
+    if tool not in PASSED:
+        return bool(HERE.search(part))
+    asked = {
+        (host.lower(), port or ("443" if scheme.lower() == "https" else "80"))
+        for scheme, host, port in ASKED.findall(part)
+    }
+    led = {(name.lower(), port) for name, port in LED.findall(part)}
+    if not asked:
+        return bool(led or HERE.search(part))
+    return all(
+        re.fullmatch(LOCAL, host)
+        or not led.isdisjoint(
+            (name, number) for name in (host, "", "*") for number in (port, "")
+        )
+        for host, port in asked
+    )
 
 
 def shell(text):
@@ -153,12 +189,17 @@ def shell(text):
             yield fetched, "script-over-http", FOUND
         fetched = fetched if piped else None
         tool = TOOL.search(part)
-        if tool and not HERE.search(part):
-            if UNCHECKED[tool[0]].search(part, tool.end()):
-                sure = tool[0] not in ("curl", "wget") or AWAY.search(part)
+        bare = part
+        if tool and tool[0] in PASSED:
+            bare = PASSED[tool[0]].sub(
+                lambda m: m[1] + "-" * (len(m[0]) - len(m[1])), part
+            )
+        if tool and not here(tool[0], bare):
+            if UNCHECKED[tool[0]].search(bare, tool.end()):
+                sure = tool[0] not in PASSED or AWAY.search(bare)
                 certainty = FOUND if sure else CHECK
                 yield start + tool.start(), "certificate-check-off", certainty
-            if tool[0] in ("curl", "wget") and PLAIN.search(part, tool.end()):
+            if tool[0] in PASSED and PLAIN.search(bare, tool.end()):
                 fetched = start + tool.start()
         for setting in SET.finditer(part):
             kind = switched(setting[1], setting[2])

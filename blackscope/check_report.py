@@ -66,6 +66,7 @@ FULL, SHORT, QUESTIONS, REASONS, STEPS = 3, 7, 4, 5, 4
 WIDTH = 88
 MOST_PLACES = 100
 UPDATE = "update-package"
+RATINGS = tuple(weakness_recommend.ADVISORY)  # the worst first
 REJECTED = "false-positive"
 SOURCE = "BlackScope code check"
 WAY = " Way: "
@@ -268,8 +269,15 @@ def _rank(item):
     return SEVERITIES.index(item["severity"]), OTHERS_ASK not in item["facts"]
 
 
+def _rated(item):
+    """The place of the rating by the advisories, the worst first."""
+    known = (n for n, fact in enumerate(RATINGS) if fact in item["facts"])
+    return next(known, len(RATINGS))
+
+
 def _packages(causes):
-    """Updates of the same severity as one cause. The same advice holds for all."""
+    """Updates of the same severity as one cause. The same advice holds for all. The
+    package with the worst rating stands first, because one stands for all in short."""
     result, together = [], {}
     for step, held in causes:
         if not step["id"].startswith(UPDATE):
@@ -277,14 +285,19 @@ def _packages(causes):
             continue
         level = held[0]["severity"]
         if level not in together:
-            together[level] = step | {"packages": []}, []
-            result.append(together[level])
-        joined, entries = together[level]
-        entries += held
-        joined["packages"].append(held[0]["subject"] or "a package")
-        if (count := len(joined["packages"])) > 1:
-            joined["title"] = f"Update {count} packages with published advisories"
-    return result
+            together[level] = []
+            result.append((None, together[level]))
+        together[level].append((step, sorted(held, key=_rated)))
+    return [(s, held) if s else _joined(held) for s, held in result]
+
+
+def _joined(updates):
+    updates.sort(key=lambda update: _rated(update[1][0]))
+    names = [held[0]["subject"] or "a package" for _, held in updates]
+    step = updates[0][0] | {"packages": names}
+    if len(names) > 1:
+        step["title"] = f"Update {len(names)} packages with published advisories"
+    return step, [item for _, held in updates for item in held]
 
 
 def questions(report):
@@ -430,6 +443,8 @@ def _detailed(number, step, held):
                 yield f"{'':7}... {many(one, 'more step')}"
             else:
                 yield f"{'':7}{where(one)}  {one['what']}"
+    elif len(step.get("packages", ())) > 1:
+        yield from _wrapped("Worst:", f"{step['packages'][0]}. {item['what']}")
     else:
         yield from _wrapped("Seen:", item["what"])
     yield from _wrapped("Risk:", _first(step["could"]))

@@ -886,6 +886,29 @@ class Settings(Case):
             self.one(text % "", api)
             self.one(text % f"\nif (live) o.{option} = true;", api, "check")
             self.one(text % "\nif (live) o.path = '/a';", api)
+            self.one(text % f"\nother.{option} = true;", api)
+            self.one(
+                text % f"\nconst p = o;\nif (live) p.{option} = true;", api, "check"
+            )
+        open_cookie = "res.cookie('session_token', t);\n"
+        result = found(f"const other = {{}};\nother.secure = true;\n{open_cookie}")
+        self.assertEqual([e[3] for e in result], ["found"])
+        # Only one of two missing options is set later.
+        text = "const o = { path: '/' };\no.secure = true;\n%s"
+        text += "res.cookie('session_token', t, o);"
+        self.assertEqual([e[3] for e in found(text % "")], ["found"])
+        self.assertEqual(
+            [e[3] for e in found(text % "o.httpOnly = true;\n")], ["check"]
+        )
+        session = "import session from 'express-session';\n"
+        session += "const s = { secret: process.env.S, cookie: { secure: false } };\n"
+        for more, certainty in (
+            ("", "found"),
+            ("if (live) s.cookie.secure = true;\n", "check"),
+            ("if (live) other.cookie.secure = true;\n", "found"),
+        ):
+            text = session + more + "app.use(session(s));"
+            self.assertEqual([e[3] for e in found(text)], [certainty], more)
 
     def test_a_certificate_check_that_is_switched_on_again(self):
         off = "import requests\ns = requests.Session()\ns.verify = False\n"
@@ -899,12 +922,12 @@ class Settings(Case):
         api = "http.credentials"
         # The settings can name a mail server on the same computer.
         self.one(start + "one.login(u, p)", api, "check", "a.py")
-        far = start.replace("(h)", "('mail.shop.org', 25)")
+        far = start.replace("(h)", "('203.0.113.7', 25)")
         self.one(far + "one.login(u, p)", api, path="a.py")
         near = start.replace("(h)", "('localhost')")
         self.one(near + "one.login(u, p)", api, "check", "a.py")
         mail = "createTransport({ host: %s, ignoreTLS: true, auth: { user, pass } });"
-        self.one(mail % "'mail.shop.org'", api)
+        self.one(mail % "'203.0.113.7'", api)
         self.one(mail % "process.env.MAIL_HOST", api, "check")
         self.silent(start + "one.starttls()\none.login(u, p)", "a.py")
         self.silent(start + "one.starttls()\nif u:\n    one.login(u, p)", "a.py")
