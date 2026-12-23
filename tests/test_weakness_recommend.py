@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from blackscope import crypto_recommend, weakness_brief, weakness_scan
 from blackscope.weakness import FACTS, RULES, SEVERITIES, Step, Weakness
-from blackscope.weakness_advice import ADVICE
+from blackscope.weakness_advice import ADVICE, STAYS
 from blackscope.weakness_fix import RAW_BODY, WAYS, in_framework
 from blackscope.weakness_recommend import (
     BUILT_ON,
@@ -29,6 +29,7 @@ from blackscope.weakness_recommend import (
     SAME,
     SOURCES,
     TABLES,
+    advice,
     fixes,
     recommend,
     severity,
@@ -564,7 +565,6 @@ class RecommendTests(unittest.TestCase):
         plain = one(rule, framework="express", **more)
         for facts in ([], ["from-service"]):
             shown = recommend([plain | {"facts": facts}])[0][0]
-            self.assertNotIn("change nothing", shown["first_step"])
             self.assertIn("another service", shown["first_step"])
             self.assertIn("signature of every message", shown["first_step"])
         headings = [e["for"] for e in shown["examples"]]
@@ -572,8 +572,43 @@ class RecommendTests(unittest.TestCase):
             ["Express", "Webhook, Express", "Webhook, Stripe, in Express"], headings
         )
         self.assertIn("timingSafeEqual", shown["examples"][1]["code"])
-        other = advised("missing-owner-check", certainty="check")
-        self.assertIn("change nothing", other["first_step"])
+
+    def test_no_honest_answer_ends_the_work_while_the_weakness_stays(self):
+        self.assertEqual(set(ADVICE), set(STAYS))
+        easy = re.compile(
+            r"(?i)change nothing|nothing to (?:do|change)|no change is needed"
+            r"|the answer is that|if (?:it|this) is (?:meant|on purpose|public)"
+        )
+        seen = set()
+        for rule, (_, numbers) in RULES.items():
+            for more in [{"cwe": number} for number in numbers] + [
+                {"api": "github.stranger-code-run", "cwe": 829},
+                {"api": "log", "cwe": 532},
+                {"facts": ("malicious",)},
+            ]:
+                if more.get("cwe", numbers[0]) not in numbers:
+                    continue
+                found = entries(weakness(rule, certainty="check", **more))
+                result, sources = recommend(found)
+                name = advice(found[0])
+                seen.add(name)
+                report = {"items": found, "recommendations": result, "sources": sources}
+                (text,) = weakness_brief.briefs(report).values()
+                with self.subTest(cause=name):
+                    self.assertNotRegex(text, easy)
+                    self.assertIn("is not enough. The place may stay", text)
+                    self.assertIn(f"only if {STAYS[name]}. Then write", text)
+        for name in set(ADVICE) - seen:
+            self.assertNotRegex(" ".join(map(str, ADVICE[name])), easy)
+        for name, condition in STAYS.items():
+            self.assertRegex(condition, r"^[a-z].*[a-z0-9]$", name)
+            self.assertNotRegex(condition, "[\u2013\u2014{}]", name)
+
+    def test_changing_roles_on_purpose_still_needs_the_check(self):
+        text = advised("client-decides", cwe=915, certainty="check")["first_step"]
+        self.assertIn("may stay only with a check on the server", text)
+        text = advised("missing-role-check", certainty="check")["first_step"]
+        self.assertIn("is meant to exist, but it needs this check", text)
 
     def test_a_list_of_roles_is_not_enough(self):
         text = " ".join(advised("client-decides", cwe=915)["also_change"])

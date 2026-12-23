@@ -13,7 +13,7 @@ from . import weakness_fixes_others as others
 from . import weakness_fixes_python as python
 from .crypto_brief import shown
 from .weakness import CHECK, FOUND, HIGH, LOW, MEDIUM, SEVERITIES
-from .weakness_advice import ADVICE, ANSWER, ANSWER_OPEN, CHECKED, SOURCES
+from .weakness_advice import ADVICE, CHECKED, SOURCES, answer
 from .weakness_fix import in_framework
 
 SOURCES = SOURCES | javascript.SOURCES | python.SOURCES | others.SOURCES
@@ -478,9 +478,7 @@ def _one(name, package, entries):
     level, reason = min(rated, key=lambda pair: SEVERITIES.index(pair[0]))
     checks = [entry["id"] for entry in entries if entry["certainty"] == CHECK]
     chosen = dict(shown for entry in entries for shown in _examples(entry, name))
-    answer = ANSWER
     if name == "check-sign-in":
-        answer = ANSWER_OPEN
         chosen |= {
             f"Webhook, {heading}": one
             for entry in entries
@@ -508,7 +506,9 @@ def _one(name, package, entries):
             }
             for heading, one in chosen.items()
         ],
-        "first_step": f"{answer} {text.first_step}" if checks else text.first_step,
+        "first_step": f"{answer(name)} {text.first_step}"
+        if checks
+        else text.first_step,
         "also_change": list(text.also_change),
         "check": text.check,
         "avoid": list(text.avoid),
