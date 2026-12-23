@@ -112,7 +112,10 @@ ADDRESSES = re.compile(
     "url_for|url_path_for|reverse|reverse_lazy|redirect|path|re_path"
 )
 LOOKS = re.compile("(?:is|has|can|may|was|check|verify)(?:_|[A-Z])")
-SEEN_BY_ALL = re.compile("(?i)public|published|approved|active|open")
+SEEN_BY_ALL = re.compile("(?i)public|published")
+# Other words say so only in a field for who may see it, not in the status of a ticket.
+WHO_SEES = re.compile("(?i)(?:[a-z]+_?)?(?:visibility|privacy|access)")
+SEEN_AS_SAID = re.compile("(?i)approved|active|open|everyone|anyone")
 FOR_ALL = re.compile(
     "(?i)(?:is_?)?(?:featured|published|public|visible|listed|approved)(?:_?at)?"
 )
@@ -664,10 +667,17 @@ def shown(value, name=None):
                 and for_all(one)
             ):
                 return True
-        elif one.text and SEEN_BY_ALL.fullmatch(one.text):
+        elif one.text and (
+            SEEN_BY_ALL.fullmatch(one.text)
+            or WHO_SEES.fullmatch(first)
+            and SEEN_AS_SAID.fullmatch(one.text)
+        ):
             return True  # privacy="public"
         elif depth < 4 and first.lower() not in ("not", "nor", "$nor", "or", "$or"):
-            left += [(k, v, depth + 1) for k, v in (one.table or {}).items()]
+            for k, v in (one.table or {}).items():
+                # { visibility: { equals: "open" } }
+                same = k in ("equals", "eq", "$eq")
+                left.append((key if same else k, v, depth + 1))
     return False
 
 
