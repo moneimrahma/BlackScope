@@ -131,6 +131,14 @@ take into account how often each kind of result came up. In round 5, one mistake
 12 wrong results. It was repaired before round 6. The reader was the same AI model that wrote
 the scanner, and no person checked it.
 
+**Compared with other scanners.** On published weaknesses of real projects, BlackScope does not
+beat Opengrep: of 111 in Python and JavaScript, each reported 21, and BlackScope missed the
+other 90. For workflows, zizmor is clearly better. On 20 real web apps, 11 of 40 results of
+BlackScope were right, counting the questions too, and at most 2 of 40 of each other tool. Of the
+22 results under "Fix", **only half were right there**: 11 of 17 container settings and none of the
+other five. That is worse than in the rounds above. The [comparison](docs/comparison.md) has all
+tools, figures and limits.
+
 **Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
 harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)
 and missed 141. Only 70 of the 252 stood under "Fix". The other 182 were something to check. The
@@ -194,7 +202,7 @@ project's own classes, because that is where most uses in real projects were mis
 | Review your own configuration | [Assessment workflow](docs/assessment-workflow.md) |
 | Check your own code | [Check](docs/check.md), [cryptography](docs/crypto-scan.md) |
 | Import and track findings | [Findings](docs/findings.md) |
-| Know what it cannot do | [Limitations](docs/limitations.md), [threat model](docs/threat-model.md) |
+| Know what it cannot do | [Limitations](docs/limitations.md), [comparison with other scanners](docs/comparison.md), [threat model](docs/threat-model.md) |
 | See how it is built and tested | [Architecture](docs/architecture.md), [code scan evaluation](docs/quantum-evaluation.md), [findings evaluation](docs/evaluation.md), [benchmark](docs/benchmark.md), [audits](docs/audits.md) |
 
 ## Take part
