@@ -654,7 +654,15 @@ def _own_rows(parts):
     words = [str(t) if t.kind != "text" else "'" for t in parts]
     if words.count("where") != 1 or words.count("select") > 2:
         return False
-    line = " ".join(words[words.index("where") + 1 :])
+    where = words.index("where")
+    # With a second table, the account can belong to a row of that one.
+    if (
+        words.count("from") != 1
+        or "join" in words
+        or "," in words[words.index("from") : where]
+    ):
+        return False
+    line = " ".join(words[where + 1 :])
     line = line.replace("( select auth . uid ( ) )", "auth . uid ( )")
     if re.search(r"(?:^| )(?:or|not|union|case|select)(?: |$)", line):
         return False

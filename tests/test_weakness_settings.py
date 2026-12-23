@@ -931,6 +931,12 @@ class SupabaseTests(unittest.TestCase):
         ):
             expected = [(3, "view-without-rules", maybe)] if asked else []
             self.check(own % limit, expected=expected)
+        for source in (
+            "notes n join friends f on f.friend_id = n.user_id",
+            "notes n, friends f",
+        ):
+            view = f"create view v as select n.* from {source} where f.user_id = auth.uid();"
+            self.check(table + view, expected=[(3, "view-without-rules", maybe)])
         stored = (
             "create materialized view v as select 1 from notes where a = auth.uid();"
         )
