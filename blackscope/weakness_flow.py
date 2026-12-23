@@ -952,13 +952,18 @@ class Flow:
             self.turns[key] += 1
             if self.turns[key] > MAX_TURNS:
                 continue
-            self.unit = key
+            self.unit, cut = key, False
             try:
-                self.examine(self.units[key])
+                cut = self.examine(self.units[key])
             except MemoryError:
                 raise
             except Exception:  # what one function brings up costs only its file
                 self.partial(key[0], FAILED)
+            if cut:
+                if gaps:
+                    self.partial(key[0], "too-complex")
+                self.leave(gaps)
+                return False
         for path in sorted({k[0] for k, n in self.turns.items() if n > MAX_TURNS}):
             self.partial(path, "too-complex")
         return True
@@ -2001,12 +2006,15 @@ class Flow:
                         yield "unit", method
 
     def examine(self, unit):
+        """Returns whether the time ended before the end of the unit."""
         rules = self.language(unit)
         self.tests.clear()
         self.memo.clear()
         self.handler(unit, rules)
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
+                if number % 16 == 15 and self.spent():
+                    return True
                 self.call(unit, number, site, rules)
         if self.aside and unit.id[1]:
             for one in self.nested[unit.id]:
@@ -2024,6 +2032,7 @@ class Flow:
         self.grow(self.returns, unit.id, value, "returns", unit.id)
         for target, path, value in unit.effects:
             self.effect(unit, target, path, self.solve(unit, value))
+        return False
 
     def effect(self, unit, target, path, value, last=False):
         """Something was put into an object that others may see. last: the function ends
