@@ -21,8 +21,13 @@ who want a short, honest list of what to look at.
 
 ## Try it
 
-You need Linux on x86-64 with Python 3.12 or newer, Git and OpenSSL. On a fresh Ubuntu, first run
-`sudo apt-get update` and `sudo apt-get install -y git openssl python3-venv`.
+You need Git and one of these:
+
+- **Linux** on x86-64 or ARM, with Python 3.12 or newer, and on x86-64 also OpenSSL. On a fresh Ubuntu, first run
+  `sudo apt-get update` and `sudo apt-get install -y git openssl python3-venv`.
+- **A Mac with Apple silicon**, with Python 3.13 or newer. The Python that Apple brings along is too old. Get one from
+  [python.org](https://www.python.org/downloads/macos/) or with `brew install python`, and Git with
+  `xcode-select --install`. Run the installer with the new Python, for example `python3.13 scripts/install.py`.
 
 ```sh
 git clone https://github.com/moneimrahma/BlackScope.git
@@ -41,8 +46,7 @@ blackscope check examples/code_check --confirm-permission
 ## Check your own code
 
 Go to the folder of a project that you own or may review, and run the three commands from the top. `check` also takes a
-[GitHub repository](docs/check.md#check-a-github-repository).
-Save the state of your code before your assistant changes it, for example with a Git commit. Then
+[GitHub repository](docs/check.md#check-a-github-repository). Save the state of your code before your assistant changes it, for example with a Git commit. Then
 [paste the text, let it work and look again](docs/check.md#fix-it-with-your-coding-assistant).
 
 - **It reads** Python, JavaScript, TypeScript, Go and Java, containers, workflows, database rules, server
@@ -75,7 +79,8 @@ The [limitations](docs/limitations.md) list what is known to be missed or wrong.
 - [Manage findings](docs/findings.md) from a manual review or another scanner until each fix is reviewed under a
   second name. Tested with fictional data only.
 
-The demonstration shows both in about ten seconds, and the [tutorial](docs/tutorial.md) explains it:
+The demonstration shows both in about ten seconds, and the [tutorial](docs/tutorial.md) explains it. The demonstration,
+`rehearse` and the HTTPS request of a review work only on Linux with x86-64.
 
 ```sh
 python3 scripts/demo.py

@@ -1,7 +1,13 @@
 # Install, upgrade and remove
 
-You need Linux on x86-64, Python 3.12 or newer, Git and OpenSSL, and an account
-that is not shared. On Ubuntu 24.04 this installs what may be missing:
+You need Git, an account that is not shared, and one of these:
+
+- Linux on x86-64 or ARM, with Python 3.12 or newer. On x86-64 you also need OpenSSL.
+- A Mac with Apple silicon, with Python 3.13 or newer. The Python that Apple brings along is too old. Get one from
+  [python.org](https://www.python.org/downloads/macos/) or with `brew install python`, and Git with
+  `xcode-select --install`. Run the installer with the new Python, for example `python3.13 scripts/install.py`.
+
+On Ubuntu this installs what may be missing:
 
 ```sh
 sudo apt-get update
@@ -22,7 +28,8 @@ command at `~/.local/bin/blackscope`. Do not use `sudo` for it. It downloads one
 file, the build tool `flit_core`, and refuses it unless the hash matches
 `requirements-build.txt`. The installed command has no other packages with it.
 
-Make the command available in this terminal and try the fictional example:
+Make the command available in this terminal and try the fictional example. `rehearse`, `collect` and the demonstration
+work only on Linux with x86-64. Elsewhere, run `blackscope check examples/code_check --confirm-permission` instead:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -150,7 +157,10 @@ that either machine was clean, or who made the build. Nothing is signed.
 | Ubuntu 26.04, Python 3.14, OpenSSL 3.5 | Full test suite, run on every change |
 | Ubuntu 24.04, Ubuntu 26.04 and Debian 13 containers | The commands in this guide as written, except the two blocks that need a hash or a file from someone else |
 | Fedora 43 container | Offline install and the fictional example |
-| ARM processors, macOS, Windows, WSL | Not supported. The installer refuses anything but Linux on x86-64. WSL was not tried. |
+| Ubuntu 24.04 on ARM, Python 3.12 | The tests that apply, run on every change |
+| macOS 15 on Apple silicon, Python 3.13 | The tests that apply, run on every change. The Python came with GitHub's test machine. Python from python.org or Homebrew was not tried |
+| Intel Macs | Not supported. The installer refuses them. |
+| Windows, WSL | Not supported. WSL was not tried. |
 
 If a command answers `Unsafe private directory`, check your home directory with
 `ls -ld ~`. A shared-group mark (`s` in the permissions, the default on Alpine)
