@@ -297,6 +297,8 @@ def around(path, content):
     names = {n.decode("utf-8", "replace").lower() for n in names}
     if SERVES.search(content):
         names.add("")  # Loaded by nobody, since it is what a person starts
+    if path.endswith(".py") and b"ROOT_URLCONF" in content:
+        names.add("*")
     return frozenset(names), samples
 
 
@@ -332,7 +334,7 @@ SAMPLE = re.compile(
 )
 # Files that a framework or a person starts, and that no other file loads.
 STARTS = re.compile(
-    r"(?:.*/)?(?:(?:main|app|server|manage|wsgi|asgi|run|start|worker|bot|cli)\.\w+"
+    r"(?:.*/)?(?:(?:main|app|server|manage|urls|wsgi|asgi|run|start|worker|bot|cli)\.\w+"
     r"|(?:src/|server/|backend/|api/|app/)?index\.\w+"
     r"|(?:route|page|layout|middleware|proxy|instrumentation|\+page|\+server|\+layout"
     r"|hooks)(?:\.server)?\.[jt]sx?|(?:pages|app/routes|server/api|server/routes"
@@ -473,6 +475,10 @@ class Judge:
         ]
         if not waiting:
             return self.facts.keys()  # A part of an app, or one of a kind not known
+        if any("*" in f.loads for f in self.facts.values()):
+            # The settings of Django name urls, middleware and apps as texts, and an
+            # app loads its admin, signals and commands by their file names.
+            waiting += [p for p in self.facts if p.endswith(".py")]
         reached = set(waiting)
         while waiting:
             for name in self.facts[waiting.pop()].loads:
