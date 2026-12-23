@@ -23,6 +23,11 @@ SOURCES = {
         "node-postgres, SSL",
         "https://node-postgres.com/features/ssl",
     ),
+    "mysql2-ssl": (
+        "MySQL2, SSL",
+        "https://sidorares.github.io/node-mysql2/docs/documentation/ssl",
+    ),
+    "ioredis": ("ioredis", "https://github.com/redis/ioredis"),
     "mysql2": (
         "MySQL2, prepared statements",
         "https://sidorares.github.io/node-mysql2/docs/documentation/prepared-statements",
@@ -402,7 +407,7 @@ const user = await users.findOne({ email });""",
     },
     "stop-running-input-as-command": {
         "javascript": fix(
-            "Use execFile or spawn with a list of arguments, and leave out the option shell. Do not start .bat or .cmd files with input on Windows, because they always go through a shell.",
+            "Use execFile or spawn with a list of arguments, and leave out the option shell. Do not start .bat or .cmd files with input on Windows, because they always go through a shell. The time limit is an example, so set it longer than the work may take. execFile also stops a program that writes more than 1 MB, unless you raise maxBuffer.",
             """\
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -479,7 +484,7 @@ const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeo
             "got",
         ),
         "any-address": fix(
-            "Only for places where visitors must be able to name any address, for example for webhooks. The lookup checks what the name leads to, and the connection then goes to exactly that address. request follows no redirects. Block internal addresses for this program in the network as well.",
+            "Only for places where visitors must be able to name any address, for example for webhooks. The lookup checks what the name leads to, and the connection then goes to exactly that address. request follows no redirects. The example only sends. To read an answer, use GET, count the bytes that arrive and call destroy on the answer above your limit. Refuse a redirect, or give its full address to the same function, a few times at most. Block internal addresses for this program in the network as well.",
             """\
 import { lookup } from 'node:dns';
 import { request } from 'node:https';
@@ -1094,17 +1099,19 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.
         ),
     },
     "check-certificates": {
-        "pg": fix(
-            "Replace rejectUnauthorized: false with the certificate of the authority of your database, which its provider offers for download. If you also use a connection address, take sslmode and the other ssl settings out of it, because they replace this object.",
+        "database": fix(
+            "Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls.",
             """\
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { ca: fs.readFileSync('certs/database-ca.pem', 'utf8') },
 });""",
             "node-postgres-ssl",
+            "mysql2-ssl",
+            "ioredis",
         ),
         "javascript": fix(
-            "Remove rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0. For an authority of your own, set NODE_EXTRA_CA_CERTS to its certificate file when you start Node.js. It is added to the normal ones.",
+            "Take out only rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0. Keep the object around it, such as ssl or tls, even if it is then empty. For an authority of your own, set NODE_EXTRA_CA_CERTS to its certificate file when you start Node.js. It is added to the normal ones.",
             "NODE_EXTRA_CA_CERTS=/etc/app/company-ca.pem node server.js",
             "node-cli",
             "node-tls",

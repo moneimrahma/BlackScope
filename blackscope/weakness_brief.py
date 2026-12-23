@@ -11,6 +11,7 @@ import re
 
 from .crypto_brief import BEGIN, END, MOST_IN_BRIEF, MOST_IN_PLAN, shown
 from .weakness import CHECK, FOUND
+from .weakness_advice import OWN_DATA
 from .weakness_recommend import PROBABLE, group, ordinary
 
 HIDDEN = "(unusual name, not shown here: look up this ID in the report)"
@@ -145,7 +146,8 @@ def _task(recommendation, items, most, new=()):
     parts += [
         ("WHAT ELSE MUST CHANGE", _bullets(recommendation["also_change"])),
         ("WHAT MUST NOT HAPPEN", _bullets(recommendation["avoid"])),
-        ("HOW TO TEST", recommendation["check"]),
+        # Rule 11 already says it, once for all steps.
+        ("HOW TO TEST", recommendation["check"].removesuffix(OWN_DATA).rstrip()),
     ]
     return "\n\n".join(f"{name}\n{text}" for name, text in parts)
 
