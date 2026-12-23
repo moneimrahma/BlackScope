@@ -15,6 +15,7 @@ REASONS = {
     "second-mistake": "A stranger first needs a way into the container.",
     "page-breaks-out": "A page first has to break the browser, and nothing else holds it then.",
     "development-file": "The name of the file says that it is for development.",
+    "also-in-development": "A file for development has the same value, so it may only be for local use.",
     "wrong-answer": "Someone between the two computers can send a wrong answer.",
     "shows-internals": "Error pages show code and settings to visitors.",
     "image-readers": "Everyone who can get the image can read it.",

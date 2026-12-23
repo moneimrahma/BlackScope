@@ -162,6 +162,7 @@ class Facts:
     guards: list = field(default_factory=list)  # Places of the checks that were seen
     group: str = ""
     distant: bool = False  # only a list of addresses says that a sign-in is needed
+    message: bool = False  # it looks like a message from another service arrives here
     before: tuple = ()  # names of what stands in front, to compare it with neighbours
     partial: bool = False  # the user is looked up with an id, but not for every record
     handed: bool = False  # the whole request goes to something that is not shown
@@ -267,6 +268,12 @@ def _named(facts):
     return facts.method == "POST" and bool(SENDERS.intersection(parts[-1:]))
 
 
+FROM_SERVICE = (
+    "Does another service send messages to this address? "
+    "If so, where is the signature of each message checked?"
+)
+
+
 def _result(
     rule,
     certainty,
@@ -278,6 +285,8 @@ def _result(
     question=None,
     strength=0,
 ):
+    if rule == SIGN_IN and facts.message:
+        question = FROM_SERVICE
     return Result(
         rule,
         certainty,
@@ -362,8 +371,9 @@ def _worth(facts, operation, level, asked, most):
         return operation.by_request
     if operation.kind == CREATE:
         # Orders, messages and accounts of people who are not signed in are common.
-        return own and asked and not signs_up(facts)
-    return bool(operation.by_request or level or operation.kind != UPDATE)
+        return False
+    # Nobody chooses what is changed, and nothing says that it is private.
+    return bool(operation.by_request or level or operation.kind in (PROGRAM, FILE))
 
 
 def _sign_in(facts, owned, has_sign_in, near, guarded):

@@ -139,6 +139,33 @@ class Apps(unittest.TestCase):
             ("change", 4, "POST", "/notes/{id}", "FastAPI"),
         )
 
+    def test_a_message_from_another_service_is_asked_about_its_signature(self):
+        python = (
+            "from flask import Flask, request\nfrom .models import Order, db\n"
+            "app = Flask(__name__)\n@app.post('{}')\ndef take():\n"
+            "    order = Order.query.get(request.json['id'])\n    {}\n"
+            "    db.session.commit()\n    return ''\n"
+        )
+        script = (
+            "import { Hono } from 'hono';\nexport const hooks = new Hono();\n"
+            "hooks.post('/deposit', async (c) => {\n  const e = await c.req.json();\n"
+            "  await prisma.order.update({ where: { id: e.id }, data: { state: 'done' } });\n"
+            "  return c.json({});\n});\n"
+        )
+        for path, code, asked in (
+            ("app.py", python.format("/payments/done", "order.paid = True"), True),
+            ("app.py", python.format("/orders/callbacks", "order.done = True"), True),
+            ("src/hooks.ts", script, True),
+            ("app.py", python.format("/orders/done", "order.done = True"), False),
+            ("app.py", python.format("/orders/<key>", "order.paid = True"), False),
+        ):
+            with self.subTest(path=path, code=code):
+                (result,) = weakness_access.connect(project({path: code}))
+                self.assertEqual(result.rule, "missing-sign-in-check")
+                self.assertEqual(result.certainty, "check")
+                self.assertEqual("signature" in result.question, asked)
+                self.assertEqual("from-service" in result.facts, asked)
+
     def test_a_matcher_is_never_used_as_a_pattern(self):
         from blackscope.access_routes import fits
 

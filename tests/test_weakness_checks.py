@@ -12,6 +12,7 @@ from unittest import mock
 
 from blackscope import weakness_flow, weakness_scan
 from blackscope.weakness_flow import ADMIN, Flow
+from blackscope.weakness_python_rules import RULES
 
 SAID = re.compile(r"(?:#|\{#) (found|check|problem|fine)\b")
 CHECKED = r"""import ipaddress
@@ -1956,6 +1957,10 @@ class Wiring:
 """
 
 
+# Such a test looks at the checks before a call. An address is a question in any case.
+as_if_sure = mock.patch.object(RULES, "weighs", None)
+
+
 class Checks(unittest.TestCase):
     def check(self, files):
         with tempfile.TemporaryDirectory() as folder:
@@ -1990,9 +1995,11 @@ class Checks(unittest.TestCase):
     def test_names_of_keywords(self):
         self.check({"app.py": KEYWORDS})
 
+    @as_if_sure
     def test_a_check_that_is_not_understood_is_a_question(self):
         self.check({"app.py": DOUBTS})
 
+    @as_if_sure
     def test_loaded_objects_and_lengths(self):
         self.check({"app.py": LOADED, "more.py": LENGTHS})
 
@@ -2013,9 +2020,11 @@ class Checks(unittest.TestCase):
         with mock.patch.object(weakness_flow, "MANY", 0):
             self.test_templates()
 
+    @as_if_sure
     def test_a_setting_allows_only_what_stands_behind_it(self):
         self.check({"app.py": ALLOW})
 
+    @as_if_sure
     def test_what_only_administrators_reach_is_a_question(self):
         files = {"api.py": ADMIN_API, "users.py": ADMIN_USERS, "pages.py": ADMIN_PAGES}
         with mock.patch.object(Flow, "grouped", staticmethod(list)):
@@ -2074,6 +2083,7 @@ class Checks(unittest.TestCase):
     def test_what_an_inner_function_or_one_way_sets(self):
         self.check({"views.py": INNER})
 
+    @as_if_sure
     def test_who_only_seems_to_be_an_administrator(self):
         self.check({"app.py": NO_ADMINS})
 

@@ -15,6 +15,8 @@ from blackscope import (
 )
 from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
 from blackscope.weakness_code import Aimed, Code, Results
+from blackscope.weakness_python_calls import ANY_ADDRESS
+from blackscope.weakness_python_rules import RULES
 
 
 def found(files):
@@ -190,6 +192,25 @@ class Unsure(unittest.TestCase):
         entries = found({"app.py": text, **files})
         return [(entry["certainty"], bool(entry["question"])) for entry in entries]
 
+    def test_the_address_of_a_request_is_always_a_question(self):
+        text = (
+            "@app.route('/x')\ndef x():\n    u = request.args['u']\n    os.system(u)\n"
+        )
+        text += (
+            "    requests.get(u)\n    fetch(u)\ndef fetch(u):\n    requests.post(u)\n"
+        )
+        entries = found({"app.py": FLASK + text})
+        self.assertEqual(
+            [(e["class"], e["line"], e["certainty"]) for e in entries],
+            [
+                ("command-injection", 7, "found"),
+                ("ssrf", 8, "check"),
+                ("ssrf", 11, "check"),
+            ],
+        )
+        self.assertEqual(entries[1]["question"], ANY_ADDRESS)
+
+    @mock.patch.object(RULES, "weighs", None)
     def test_a_check_that_is_not_understood(self):
         sure, asked = [("found", False)], [("check", True)]
         get = "requests.get(u)"
@@ -256,6 +277,44 @@ class Unsure(unittest.TestCase):
         self.assertEqual(
             entry["note"],
             f"The same question stands at 8 other places: {', '.join(places)} and 3 more.",
+        )
+
+    def test_one_question_for_all_that_the_time_ended_for(self):
+        """The first turn found them, and the second one did not get to the checks."""
+        late = lambda flow: flow.limit * (flow.limit == weakness_flow.SECONDS) * 2  # noqa: E731
+        text = (
+            "@app.route('/x')\ndef x():\n"
+            + "    requests.get(request.args['u'])\n" * 50
+        )
+        text += "    os.system('ls ' + request.args['u'])\n"
+        with mock.patch.object(weakness_flow.Flow, "elapsed", late):
+            entries = found({"app.py": FLASK + text})
+        self.assertEqual([e["class"] for e in entries], ["command-injection"])
+        self.assertEqual(
+            (entries[0]["certainty"], entries[0]["question"]),
+            ("check", weakness_flow.NO_TIME),
+        )
+        note = entries[0]["note"]
+        self.assertIn(
+            "before 50 other places could be followed to the end: ssrf at", note
+        )
+        self.assertEqual(note.count('"app.py":'), 50)
+
+    def test_one_question_for_each_input_in_go(self):
+        head = 'package main\n\nimport "net/http"\n\n'
+        head += "func show(w http.ResponseWriter, r *http.Request) {\n"
+        text = '\tu := r.URL.Query().Get("u")\n\thttp.Get(u)\n\thttp.Get(u + "/a")\n'
+        text += (
+            '\thttp.Get(u + "/b")\n}\n\nfunc main() {\n\thttp.HandleFunc("/", show)\n'
+        )
+        text += '\thttp.ListenAndServe(":80", nil)\n}\n'
+        files = {"go.mod": "module app\n\ngo 1.23\n", "main.go": head + text}
+        (entry,) = [e for e in found(files) if e["class"] == "ssrf"]
+        self.assertEqual((entry["line"], entry["certainty"]), (7, "check"))
+        self.assertEqual(
+            entry["note"],
+            "The same value gets into such a call at 2 other places: "
+            '"main.go":8, "main.go":9.',
         )
 
     def test_an_unusual_name_is_only_counted(self):

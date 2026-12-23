@@ -319,8 +319,10 @@ class Reader:
             if not last and self.tells(item[0]):
                 # Authenticate("ROLE_ADMIN", settings)
                 for arg in args:
-                    asked = tokens(getattr(arg, "value", None) or "")
-                    if isinstance(arg, go.Text) and asked & STRONG and not asked & WEAK:
+                    asked = (
+                        tokens(arg.value or "") if isinstance(arg, go.Text) else set()
+                    )
+                    if asked & STRONG and not asked & WEAK:
                         found.signed = found.role = True
             if not (found.signed or found.role):
                 if not last or CHECKING.match(item[0].name.rpartition(".")[2]):
@@ -1019,6 +1021,29 @@ def named(item):
         return tokens(item.rpartition("/")[2])
     function = item[0] if isinstance(item[0], Func) else item[1]
     return tokens(function.name.rpartition(".")[2]) if function else set()
+
+
+ADMINS = frozenset(
+    "admin admins administrator administrators superuser superadmin".split()
+)
+
+
+def for_admins(world):
+    """Functions that only routes with a check for administrators lead to."""
+    found = {}
+    for route in go_routes.routes(world):
+        *front, handler = route.layers or ["?"]
+        if isinstance(handler, str) or not isinstance(handler[0], Func):
+            continue
+        passed = [*go_routes.chain(route)[0], *front]
+        said = {word for item in passed for word in named(item)}
+        for item in passed:
+            for arg in getattr(item, "args", ()):  # also of what is imported
+                if isinstance(arg, go.Text):
+                    said |= tokens(arg.value or "")
+        only = bool(said & ADMINS or any(ADMINS & {*words(w)} for w in said))
+        found[handler[0]] = found.get(handler[0], True) and only
+    return {function for function, only in found.items() if only}
 
 
 def refuses_others(handler):

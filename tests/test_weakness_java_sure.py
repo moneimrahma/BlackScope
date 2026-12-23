@@ -199,6 +199,62 @@ class Sure(unittest.TestCase):
         self.assertTrue(begun)
         self.assertLessEqual(begun[0], prepared[0])
 
+    def test_who_gets_there(self):
+        """What only administrators, examples or unused methods reach is a question."""
+        start = "@RestController MARK class A { Users users; PasswordEncoder encoder;\n"
+        start += (
+            '@GetMapping("/x") Object x(@RequestParam String q) throws Exception {\n'
+        )
+        read = start + "return new FileInputStream(q); } }"
+        make = """ void MADE(User u) { String s = ""; Random r = new Random();
+for (int i = 0; i < 9; i++) s += r.nextInt(10); u.setPassword(encoder.encode(s)); } }"""
+        made = start + "make(new User()); return null; }\n" + make
+        rights, unused = weakness_java_sure.RIGHTS, weakness_java_sure.UNUSED
+        admin, user = (
+            "@PreAuthorize(\"hasRole('%s')\")" % "ADMIN",
+            '@RolesAllowed("user")',
+        )
+        for text, mark, question in (
+            (read, "", None),
+            (read, user, None),
+            (read, admin, rights),
+            (made.replace("MADE", "make"), "", None),
+            (made.replace("MADE", "make"), admin, rights),
+            (made.replace("MADE", "other"), "", unused),
+        ):
+            with self.subTest(text=text[-60:], mark=mark):
+                got = [row[1:] for row in told(text.replace("MARK", mark))]
+                self.assertEqual(got, [("check" if question else "found", question)])
+        entries = found({"examples/A.java": HEAD + read.replace("MARK", "")})
+        self.assertEqual(entries[0]["question"], weakness_java_sure.SAMPLE)
+
+    def test_the_rights_that_a_setting_asks_for(self):
+        chain = """class Security { SecurityFilterChain chain(HttpSecurity http) throws Exception {
+  http.authorizeHttpRequests(a -> a.requestMatchers("/admin/**").hasRole("ADMIN")
+    .anyRequest().authenticated()); return http.build(); } }"""
+        text = """@RestController class A { @GetMapping("%s") Object x(@RequestParam String q)
+  throws Exception { return new FileInputStream(q); } }
+"""
+        for address, certainty in (("/admin/x", "check"), ("/x", "found")):
+            got = told(text % address + chain)
+            self.assertEqual([row[1] for row in got], [certainty], address)
+
+    def test_code_behind_a_condition_is_always_read(self):
+        """Another branch, or another class, can hold a condition that is false."""
+        read = "return new FileInputStream(q);"
+        for text, more in (
+            (f"if (enabled) {{ {read} }} else if (false) {{ return null; }}", ""),
+            (
+                f"if (off) {{ {read} }}",
+                "static class B { static final boolean off = false; }",
+            ),
+        ):
+            with self.subTest(text=text):
+                got = self.route(
+                    f"{text} return null;", f"boolean enabled, off; {more}"
+                )
+                self.assertEqual(len(got), 1)
+
     def test_methods_with_the_name_of_a_view(self):
         """In Python these answer a request. In Java they are methods like others."""
         for name in ("get", "post", "put", "patch", "delete"):
@@ -279,7 +335,8 @@ interface Settings { String find(); }"""
 
 class Randoms(unittest.TestCase):
     USER = """class Setup { PasswordEncoder encoder; Users users;
-  void run() { String first = %s; users.save(new User("admin", encoder.encode(first))); } }
+  void run() { String first = %s; users.save(new User("admin", encoder.encode(first))); }
+  public static void main(String[] a) { new Setup().run(); } }
 """
     MAKER = """class %s { static String %s() { Random r = new Random(); String b = "";
   for (int i = 0; i < 9; i++) b += r.nextInt(10); return b; } }"""

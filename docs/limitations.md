@@ -37,9 +37,23 @@ This page lists the important limits in one place. Each links to the detail.
   can stand where the scan does not see it. If a check cannot be understood, or nothing shows who
   owns a record, the scan stays silent. tRPC, GraphQL, websockets, Remix and SvelteKit are not
   covered here.
+- Whether a record is tied to its owner is judged only in simple forms for Supabase queries and
+  for FastAPI with SQLAlchemy. If the report does not name such a route, it can still be open.
+- A Supabase rule that lets people change their own row is not checked for columns that they must
+  not change, such as `is_admin`.
+- A webhook whose address is put together from two places, such as a router and the file that
+  mounts it, can be asked about as a missing sign-in. It needs a check of the signature, not a
+  sign-in.
+- `Math.random()` for a session ID or an invitation code is reported in some forms only, for
+  example if the name of the variable says what the value is for.
+- Requests of the server to an address from the input, and fields that a visitor must not set,
+  are always asked too, and private data [mostly](check.md#what-it-looks-for). A real problem of
+  these kinds stands among the questions, so read those as well.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
+- Test code is searched for [some kinds only](check.md#read-the-result), and the report does not
+  list what is left out there.
 - Folders named like a lesson, such as `lesson-03` or `day13`, count as samples when secrets and
   unsafe settings are judged. Terraform and other cloud settings are not read.
 - An advisory is about a package. Whether your code uses the weak part is [not
@@ -74,6 +88,9 @@ This page lists the important limits in one place. Each links to the detail.
 - Of many routes that seem to lack the same check, the first three stand for the rest.
 - Text written into a page, names in an archive and the path of a request as a file name
   are asked too. On projects that were new to the scan, too many of these were harmless.
+- What stands in a function that nothing uses, in a folder that no program of the project
+  imports, or behind a check for administrators is a question as well. So are numbers of
+  `math/rand` that begin at a random place, which they do since Go 1.22.
 - Files marked `//go:build ignore`, and folders named like tests that the app does not
   import, are left out. What is found in a folder with examples is a question.
 

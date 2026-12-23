@@ -1,5 +1,6 @@
 """What the settings rules give back, and the words and values they share."""
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -49,6 +50,12 @@ class Spot:
     steps: list = field(default_factory=list)
     follows: bool = False  # only for workflows: another one has to end first
     scripts: tuple = ()  # only for runs-as-root: start scripts that can change the user
+    mark: bytes = b""  # only for secrets in Compose files: the same for the same value
+
+
+def mark_of(value):
+    """Three bytes that tell whether two values are the same, and not what they are."""
+    return hashlib.blake2b(value.encode("utf-8", "replace"), digest_size=3).digest()
 
 
 @dataclass(slots=True)
@@ -111,7 +118,10 @@ UNCHECKED = {
         r"\s(?:-[a-jl-zA-Z]*k[a-zA-Z]*|--insecure|--proxy-insecure)(?=\s|\Z)"
     ),
     "wget": re.compile(r"\s--no-check-certificate(?=\s|\Z)"),
-    "pip": re.compile(r"\s--trusted-host(?=[\s=]|\Z)"),
+    # pip does not ask pypi.python.org any more, so that name changes nothing.
+    "pip": re.compile(
+        r"\s--trusted-host(?=[\s=]|\Z)(?![\s=\\]+[\"']?pypi\.python\.org(?![\w.-]))"
+    ),
     "npm": re.compile(r"strict-ssl[\s=]+[\"']?false"),
     "git": re.compile(r"(?i)http\.sslverify[\s=]+[\"']?(?:false|0)"),
 }

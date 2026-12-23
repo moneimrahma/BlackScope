@@ -1,4 +1,4 @@
-"""Run every test module in a process of its own, as many at a time as there are cores."""
+"""Run every test module in a process of its own, on all cores but one."""
 
 import os
 import re
@@ -49,7 +49,8 @@ def run(module):
 
 def main():
     total, failed, names = 0, [], modules()
-    with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+    # One core stays free, because some tests limit the time of the processor.
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 2) - 1)) as pool:
         for module, tests, took, text in pool.map(run, names):
             if tests is None:
                 failed.append(module)

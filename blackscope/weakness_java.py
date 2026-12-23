@@ -55,7 +55,7 @@ def calls(project):
 def connect(project):
     # These need the registry of detectors.
     from .weakness_java_flow import Flow
-    from .weakness_java_sure import settle
+    from .weakness_java_sure import proven, settle
 
     start = time.process_time()
     space = classes(project)
@@ -69,7 +69,7 @@ def connect(project):
     found = flow.run()
     for path in sorted(space.cut):
         project.partial(path, COMPLEX)
-    yield from settle(project, flow, fewer(space, found))
+    yield from proven(project, settle(project, flow, fewer(space, found)))
 
 
 def fewer(space, found):

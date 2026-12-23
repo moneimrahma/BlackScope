@@ -242,6 +242,22 @@ class ComposeTests(unittest.TestCase):
             "    image: traefik:v3\n" + mount + socket + "\n",
             (5, "container-control-socket", "check"),
         )
+        self.check(
+            "    image: traefik:v3\n    command:\n      - --providers.docker=true\n"
+            + mount
+            + socket
+            + "\n"
+        )
+
+    def test_a_trusted_name_that_is_never_asked(self):
+        run = "FROM a\nRUN pip install --trusted-host %s -r a.txt\nUSER a\nCMD x\n"
+        found = {(2, "certificate-check-off", "found")}
+        for names, expected in (
+            ("pypi.python.org", set()),
+            ("pypi.org", found),
+            ("pypi.python.org --trusted-host files.pythonhosted.org", found),
+        ):
+            self.assertEqual(results({"Dockerfile": run % names}), expected, names)
 
     def test_environment(self):
         start = "    image: app\n    environment:\n"
@@ -365,6 +381,38 @@ class RepeatedTests(unittest.TestCase):
         ):
             expected = {(5, "secret-in-settings", certainty)} if certainty else set()
             self.assertEqual(results({path: text.format(value)}), expected, path)
+
+    def test_the_same_secret_in_several_files(self):
+        text = "services:\n  a:\n    image: x\n    environment:\n      API_TOKEN: {}\n"
+        same, other = text.format("Zq7Lm2Xw9Rt4Kp8V"), text.format("Hy5Nd8Vc3Jb6Qf1S")
+        base, dev, test = "compose.yml", "compose.dev.yml", "compose.test.yml"
+        live = "deploy/compose.prod.yml"
+        for files, expected in (
+            ({base: same, dev: same, test: same}, [(base, "check", 2)]),
+            ({base: same, dev: other}, [(base, "found", 0)]),
+            ({base: same, "b/compose.yml": same}, [(base, "found", 1)]),
+            ({base: same, dev: same, live: same}, [(live, "found", 2)]),
+            ({base: same, live: other}, [(base, "found", 0), (live, "found", 0)]),
+            ({dev: same, test: same}, []),
+        ):
+            result = [(w.path, w.certainty, len(w.steps)) for w in look(files)[0]]
+            self.assertEqual(sorted(result), sorted(expected), [*files])
+        twice = same + same[same.index("  a:") :].replace("  a:", "  b:")
+        ((result,), _) = look({base: twice})
+        self.assertEqual((result.line, len(result.steps)), (5, 1))
+
+    def test_a_name_that_pip_does_not_ask_any_more(self):
+        text = "FROM python:3.13\nRUN pip install --trusted-host {} -r a.txt\nUSER 1\n"
+        for host, expected in (
+            ("pypi.python.org", set()),
+            ("pypi.org", {(2, "certificate-check-off", "found")}),
+            (
+                "pypi.python.org --trusted-host pypi.org",
+                {(2, "certificate-check-off", "found")},
+            ),
+            ("pypi.python.org.shop.invalid", {(2, "certificate-check-off", "found")}),
+        ):
+            self.assertEqual(results({"Dockerfile": text.format(host)}), expected, host)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -871,6 +919,21 @@ class SupabaseTests(unittest.TestCase):
         self.check(
             table + "create view v with (security_invoker = on) as select * from notes;"
         )
+        own = table + "create view v as select id from notes where %s;"
+        for limit, asked in (
+            ("user_id = auth.uid()", False),
+            ("open and (select auth.uid()) = notes.user_id", False),
+            ("user_id = auth.uid() or open", True),
+            ("not (user_id = auth.uid())", True),
+            ("user_id <> auth.uid()", True),
+            ("auth.uid() is not null", True),
+        ):
+            expected = [(3, "view-without-rules", maybe)] if asked else []
+            self.check(own % limit, expected=expected)
+        stored = (
+            "create materialized view v as select 1 from notes where a = auth.uid();"
+        )
+        self.check(table + stored, expected=[(3, "stored-view-open", maybe)])
         self.check(
             "create view v as select id from auth.users;",
             expected=[(1, "view-shows-accounts", "found")],
@@ -1205,6 +1268,41 @@ class HeaderTests(unittest.TestCase):
         host = {"heroku.yml": "build:\n  docker:\n    web: Dockerfile\n"}
         both = {"web/Dockerfile": image, "jobs/Dockerfile": image}
         self.assertEqual(results(both | host), set())
+
+    def test_what_runs_elsewhere_or_not_at_all(self):
+        base = "FROM python:3.13-slim\n"
+        for text in (
+            'ENTRYPOINT ["python", "-m", "awslambdaric"]\nCMD ["app.handler"]\n',
+            "COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1 /a /b\nCMD python a.py\n",
+        ):
+            self.assertEqual(results({"Dockerfile": base + text}), set(), text)
+        service = (
+            "services:\n  a:\n    image: %s\n    volumes:\n"
+            "      - /var/run/docker.sock:/var/run/docker.sock\n"
+        )
+        socket = {(5, "container-control-socket", "found")}
+        for image, expected in (
+            ("tianon/true", set()),
+            ("hello-world:latest", set()),
+            ("shop/true", socket),
+        ):
+            self.assertEqual(results({"compose.yml": service % image}), expected)
+        helper = "services:\n  a:\n    build: .\n    user: root\n    command: %s\n"
+        for command, expected in (
+            ("chown -R 1000:1000 /data", set()),
+            ('["sh", "-c", "mkdir -p /a && chown 5 /a"]', set()),
+            ("/bin/sh -ec 'chown 5 /a; chmod 700 /a'", set()),
+            ("sh -c 'chown 5 /a && exec node a.js'", {(4, "runs-as-root", "found")}),
+            ("sh -c 'chown 5 /a && node a.js'", {(4, "runs-as-root", "found")}),
+            ("sh -c 'chown 5 /a; ./run'", {(4, "runs-as-root", "found")}),
+            ("node a.js", {(4, "runs-as-root", "found")}),
+        ):
+            self.assertEqual(results({"compose.yml": helper % command}), expected)
+        for origin, certainty in (("image: shop/a:1", "check"), ("build: .", "found")):
+            text = f"services:\n  a:\n    {origin}\n    user: root\n"
+            self.assertEqual(
+                results({"compose.yml": text}), {(4, "runs-as-root", certainty)}
+            )
 
     def test_root_is_said_once(self):
         image = 'FROM node:22\nCMD ["node", "a.js"]\n'

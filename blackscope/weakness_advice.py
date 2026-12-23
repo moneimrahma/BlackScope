@@ -145,6 +145,8 @@ OWN_DATA = "Test only your own copy, with made-up data. Never try this on a syst
 LOGS = "Look in the logs for signs that somebody already used it. Keep the logs before you change anything."
 NO_BLOCKLIST = "Do not remove or replace single characters in the input instead. Such lists always miss something."
 ANSWER = "Where a place has a question, answer it first. If the answer is that it is meant to be so, change nothing and write the reason next to the code."
+# "It is public" is no answer for a webhook, so this cause has words of its own.
+ANSWER_OPEN = "Where a place has a question, answer it first. Does another service, such as one for payments, send messages to this address? Then it stays open for that service, but it must check the signature of every message before it does anything else. Use the library of that service and the raw body, and refuse a wrong signature with 401. If visitors without an account are meant to use it, make sure that it shows and changes only what everybody may see and change, and write the reason next to the code."
 
 # The order of this table decides between results of equal severity.
 ADVICE = {
@@ -383,7 +385,7 @@ ADVICE = {
         (
             "A check of who is asking is only half of it. Then check that this person may see or change this record.",
             "Admin routes need a check of the role as well, read from your own database or the checked session.",
-            "Sign-in, sign-up, webhooks and health checks stay open on purpose. For the rest, close everything by default and open single routes.",
+            "Sign-in, sign-up and health checks stay open on purpose. A webhook has no sign-in, but it must check the signature of the sender. For the rest, close everything by default and open single routes.",
             LOGS,
         ),
         "Call the route without a session: the answer must be 401 or a redirect to the sign-in, and nothing may have changed. Call it with a session: it must work as before. Keep both as tests. "
@@ -608,9 +610,10 @@ ADVICE = {
         "List the fields that the form really has.",
         (
             "Do it for creating and for changing.",
+            "If a route changes a role or another right on purpose, put the check of the role in front of this route and of every route that relies on that role. A list of allowed roles is not enough, because everybody could choose one from the list for themselves.",
             "Look in the database for values that nobody should have set, such as extra admins.",
         ),
-        "Send the normal form: it must be saved. Send it with an extra field, for example role or ownerId: it must be refused or ignored, and the record must be unchanged. "
+        "Send the normal form: it must be saved. Send it with an extra field, for example role or ownerId: it must be refused or ignored, and the record must be unchanged. Where a role can be changed, try it as an ordinary user: the answer must be 403. "
         + OWN_DATA,
         (
             "Do not remove single forbidden fields. The next new column would be open again.",
@@ -949,10 +952,10 @@ ADVICE = {
         "Read the advisory and check whether your app uses the part it describes. If it does, do this before other updates.",
         (
             "A new main version can change how the package works. Read its notes and make that a step of its own.",
-            "Packages that belong together, such as Flask and Werkzeug, move in one step. If the installer says that the versions do not fit together, raise the other package it names as well.",
+            "Packages that belong together, such as Flask and Werkzeug or hono and @hono/node-server, move in one step, even if the installer does not complain. The note at a place names them. If the installer says that the versions do not fit together, raise the other package it names as well.",
             "Commit the lock file, and let the server install exactly from it.",
         ),
-        "Install from the lock file, run the tests and go once through the main features. Then scan again.",
+        "Install from the lock file and start the app itself, because the tests can pass while it does not start. Run the tests and go once through the main features. Only then go on, and scan again.",
         (
             "Do not update everything at once. If something breaks, nobody knows why.",
             "Do not force a version that a parent package does not allow without testing that part.",

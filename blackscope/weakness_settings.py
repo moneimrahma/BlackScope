@@ -5,7 +5,7 @@ stand in the modules named after what they read.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from . import weakness_containers as containers
@@ -16,7 +16,7 @@ from . import weakness_platforms as platforms
 from . import weakness_workflows as workflows
 from .weakness import CHECK, FOUND, MAX_STEPS, Step, Weakness
 from .weakness_settings_words import FACTS, KINDS, PLACES, REASONS
-from .weakness_spots import BROKEN, COMPLEX, Spot, for_development
+from .weakness_spots import BROKEN, COMPLEX, LIVE_PART, Spot, for_development
 from .weakness_yaml import read as read_yaml
 
 NAME = "settings"
@@ -375,12 +375,13 @@ def connect(project):
     flows = {path: found for path, found in facts.items() if found.workflow}
     workflows.connect(flows)
     _root(facts)
+    told = _same_secrets(facts)
     first = {}
     for path, found in facts.items():
         for spot in found.spots:
             if found.problem:
                 spot.certainty = CHECK
-            if spot.reason in QUIET:
+            if spot.reason in QUIET or id(spot) in told:
                 continue
             if spot.kind in ONCE or spot.certainty == CHECK and spot.kind in ASKED_ONCE:
                 first.setdefault((spot.kind, spot.certainty), []).append((path, spot))
@@ -403,6 +404,30 @@ def connect(project):
         yield _weakness(path, spot, framework=name)
 
 
+def _same_secrets(facts):
+    """Tell a secret that stands in several places of Compose files once.
+
+    Return the ids of the spots that the one result covers.
+    """
+    places, told = {}, set()
+    for path, found in facts.items():
+        for spot in found.spots:
+            if spot.mark:
+                places.setdefault(spot.mark, []).append((path, spot))
+    for same in places.values():
+        live = [place for place in same if LIVE_PART.search(place[0])]
+        named = [place for place in same if not for_development(place[0])]
+        if len(same) < 2 or not named:
+            continue
+        path, first = (live or named)[0]
+        if len(named) < len(same) and not live:
+            first.certainty, first.reason = CHECK, "also-in-development"
+        others = [(p, spot) for p, spot in same if spot is not first]
+        first.steps = [(p, s.line, s.column, "also-here") for p, s in others]
+        told |= {id(spot) for _, spot in others}
+    return told
+
+
 def _browsers(project, facts):
     """Browsers that code starts without a sandbox, and whether they run as root."""
     images = [found for path, found in facts.items() if found.image]
@@ -419,10 +444,13 @@ def _browsers(project, facts):
 
 def _weakness(path, spot, subject=None, library=None, framework=None):
     kind = KINDS[spot.kind]
-    steps = tuple(
+    steps = [
         Step(place or path, line, PLACES[what])
         for place, line, _, what in spot.steps[:MAX_STEPS]
-    )
+    ]
+    if left := len(spot.steps) - len(steps):
+        more = f"{steps[-1].what} It is also in {left} more places."
+        steps[-1] = replace(steps[-1], what=more)
     return Weakness(
         rule=kind.rule,
         path=path,
@@ -432,7 +460,7 @@ def _weakness(path, spot, subject=None, library=None, framework=None):
         what=kind.what,
         note=REASONS[spot.reason],
         facts=FACTS.get(spot.reason, ()),
-        steps=steps,
+        steps=tuple(steps),
         question=kind.question if spot.certainty == CHECK else None,
         api=f"{library or kind.library}.{spot.kind}",
         framework=framework,

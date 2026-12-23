@@ -125,6 +125,9 @@ CODES = re.compile(
     "session|share|short|tracking|unique|verif(?:y|ication)|view)_?)?code|"
     "(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
 )
+# What a message from another service is about, such as "your customer has paid".
+SENT = frozenset(("paid", "refunded", "webhook", "webhooks", "signature"))
+SENT_TO = SENT | {"hook", "hooks", "callback", "callbacks", "notify", "ipn", "postback"}
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEYS = frozenset(("token", "key", "secret"))
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM, JOB)
@@ -229,7 +232,7 @@ SHAPE = re.compile("(?:Model|Generic|API|Api)?View(?:Set)?$|Resource$")
 WIRING = frozenset((*VERBS, "use", "register", "addHook", "route"))
 PLACED = frozenset(
     "include_router register_blueprint before_request before_app_request add_url_rule "
-    "add_resource register add_router".split()
+    "add_resource register add_router add_middleware".split()
 )
 WORD = re.compile(rb"[A-Za-z_]\w+")
 USED = re.compile(rb"([A-Za-z_]\w+)(\s?\()?")
@@ -239,6 +242,7 @@ IMPORTED = re.compile(rb"\bimport\s[^;'\"]*")
 PAGE_FILE = re.compile(r"(?:^|/)(?:page|layout|template|default)\.[jt]sx?$")
 FEW_STEPS = 4000  # nodes to find out what the names around a route stand for
 MAX_ROUTES = 5000
+MAX_SAID = 1000  # letters of a text in which words are looked for
 MAX_DEPTH = 40
 MAX_PARENTS = 3
 COLLECTING = 28  # of these for finding the routes
@@ -1765,6 +1769,30 @@ class App:
             given[name] = chosen(name)
         return given
 
+    def turns_away(self, function):
+        """Whether it answers with 401 or 403, and not only when a request is too long."""
+        return any(
+            getattr(node, "value", 0) in (401, 403)
+            if isinstance(node, Const)
+            else re.search(
+                "40[13]|(?i:unauth|forbid|denied)", getattr(node, "name", 0) or ""
+            )
+            for node in self.every([function])
+        )
+
+    def is_message(self, entry):
+        """Whether a name on the way or something in the function speaks of a message."""
+        file = entry.unit.path.rpartition("/")[2].partition(".")[0]
+        if SENT_TO.intersection(words(f"{entry.pattern} {entry.name} {file}")):
+            return True
+        # Another service names the record in its message, a person in the address.
+        handler = None if re.search("[:{<]", entry.pattern) else self.function(entry)
+        for node in self.every([handler[0]] if handler else ()):
+            said = text_of(node) or getattr(node, "name", None)
+            if isinstance(said, str) and SENT.intersection(words(said[:MAX_SAID])):
+                return True
+        return False
+
     def python_call(self, unit, node, names, around):
         name, args = last(node), node.args
         base = node.func.base if isinstance(node.func, Attr) else None
@@ -1809,6 +1837,14 @@ class App:
                 self.flask_all.append(value)
             else:
                 self.events.setdefault(key, []).append(((0, 0), "", [value]))
+        elif name == "add_middleware" and args:
+            gate = self.quiet(args[0], names)
+            for method in ("dispatch", "__call__"):
+                if isinstance(gate.made, Class) and self.has(gate.made, method):
+                    gate = self.flow.of_class(replace(gate, kind="object"), method)
+                    if self.turns_away(gate.made):
+                        self.fastapi_all.append(replace(gate, path=(last(args[0]),)))
+                    break
         elif name == "add_url_rule":
             view = node.named.get("view_func") or (args[2] if len(args) > 2 else None)
             pattern = text_of(args[0]) if args else ""
@@ -2591,6 +2627,7 @@ class App:
         facts.verified, facts.ignored = seen.verified, entry.ignored
         facts.distant = entry.distant and not seen.signed
         facts.before = tuple(last(g[0]) for g in guards if isinstance(g, tuple))
+        facts.message = entry.method in ("POST", "ANY") and self.is_message(entry)
         if not (facts.signed or facts.role or facts.secret):
             # Its name says that it checks, but what it does was not understood.
             facts.unsure |= any(SAYS_SO.fullmatch(name) for name in facts.before)

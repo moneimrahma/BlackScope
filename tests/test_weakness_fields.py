@@ -46,6 +46,14 @@ export async function currentUser() {
   return session.user;
 }
 """
+# Without a page that calls it, what a server action returns is only a question.
+CALLER = {
+    "app/form.tsx": """
+        "use client";
+        import { mine } from "./actions";
+        export function Form() { return <button onClick={() => mine("a")}>Load</button>; }
+        """
+}
 NEXT = {"prisma/schema.prisma": PRISMA, "lib/db.ts": PRISMA_CLIENT, "lib/auth.ts": AUTH}
 
 MONGOOSE_USER = """
@@ -131,7 +139,7 @@ class Next(Case):
               return NextResponse.json({ ok: true });
             }
             """,
-            (DECIDES, "found", 7),
+            (DECIDES, "check", 7),
         )
 
     def test_spread_body(self):
@@ -148,7 +156,7 @@ class Next(Case):
               return Response.json(note);
             }
             """,
-            (DECIDES, "found", 6),
+            (DECIDES, "check", 6),
         )
 
     def test_owner_set_after_the_spread_is_silent(self):
@@ -202,7 +210,7 @@ class Next(Case):
               return Response.json({ ok: true });
             }
             """,
-            (DECIDES, "found", 9),
+            (DECIDES, "check", 9),
         )
 
     def test_role_from_a_server_action(self):
@@ -221,7 +229,7 @@ class Next(Case):
               });
             }
             """,
-            (DECIDES, "found", 6),
+            (DECIDES, "check", 6),
         )
 
     def test_role_set_by_an_administrator_is_silent(self):
@@ -338,7 +346,7 @@ class Next(Case):
               return Response.json({ url: session.url });
             }
             """,
-            (DECIDES, "found", 5),
+            (DECIDES, "check", 5),
         )
 
     def test_price_from_the_database_is_silent(self):
@@ -403,7 +411,7 @@ class Drizzle(Case):
             });
             export default app;
             """,
-            (DECIDES, "found", 8),
+            (DECIDES, "check", 8),
             (EXPOSED, "found", 11),
             (EXPOSED, "found", 14),
         )
@@ -453,7 +461,7 @@ class Express(Case):
               res.json(user);
             });
             """,
-            (DECIDES, "found", 7),
+            (DECIDES, "check", 7),
             (EXPOSED, "found", 12),
         )
 
@@ -517,7 +525,7 @@ class Express(Case):
             router.get("/:id", users.show);
             module.exports = router;
             """,
-            (DECIDES, "found", 2),
+            (DECIDES, "check", 2),
             (EXPOSED, "found", 9),
         )
 
@@ -533,7 +541,7 @@ class Express(Case):
               res.sendStatus(204);
             });
             """,
-            (EXPOSED, "found", 4),
+            (EXPOSED, "check", 4),
         )
 
     def test_upload(self):
@@ -588,8 +596,8 @@ class Middleware(Case):
               res.sendStatus(204);
             });
             """,
-            (DECIDES, "found", 9),
-            (DECIDES, "found", 17),
+            (DECIDES, "check", 9),
+            (DECIDES, "check", 17),
         )
 
     def test_order_of_use(self):
@@ -611,7 +619,7 @@ class Middleware(Case):
             });
             module.exports = router;
             """,
-            (DECIDES, "found", 5),
+            (DECIDES, "check", 5),
         )
 
     def test_wrapped_handlers_of_administrators_are_silent(self):
@@ -634,7 +642,7 @@ class Middleware(Case):
             module.exports = router;
             """
         self.found(
-            base, "app.js", text.replace("FRONT", "signIn"), (DECIDES, "found", 4)
+            base, "app.js", text.replace("FRONT", "signIn"), (DECIDES, "check", 4)
         )
         text = text.replace("delete(signIn,", "delete(signIn, allowRoles('admin'),")
         self.found(base, "app.js", text.replace("FRONT", "allowRoles('admin')"))
@@ -660,7 +668,7 @@ class Middleware(Case):
                     self.BASE,
                     "app.js",
                     text.replace("TEST", test),
-                    (DECIDES, "found", 5),
+                    (DECIDES, "check", 5),
                 )
         for test in (
             "if (!req.user.isAdmin) return res.sendStatus(403);",
@@ -740,7 +748,7 @@ class Shapes(Case):
               res.json(await User.find().select("-password"));
             });
             """,
-            (EXPOSED, "found", 7),
+            (EXPOSED, "check", 7),
         )
 
     def test_a_field_is_taken_out_and_another_is_set(self):
@@ -754,7 +762,7 @@ class Shapes(Case):
         ):
             with self.subTest(change):
                 self.found(
-                    NEXT,
+                    {**NEXT, **CALLER},
                     "app/actions.ts",
                     f"""
                     "use server";
@@ -778,7 +786,7 @@ class Shapes(Case):
         ):
             with self.subTest(option):
                 self.found(
-                    NEXT,
+                    {**NEXT, **CALLER},
                     "app/actions.ts",
                     f"""
                     "use server";
@@ -808,13 +816,17 @@ class Shapes(Case):
             """
         cleans = "toJSON: { transform(doc, ret) { delete ret.password; NEXT } }"
         both = cleans.replace("NEXT", "delete ret.resetToken;")
-        for options, count in (("timestamps: true", 1), (cleans, 1), (both, 0)):
+        for options, expected in (
+            ("timestamps: true", ((EXPOSED, "found", 7),)),
+            (cleans, ((EXPOSED, "check", 7),)),  # The password is taken out.
+            (both, ()),
+        ):
             with self.subTest(options):
                 self.found(
                     {},
                     "app.js",
                     text.replace("OPTIONS", f"{{ {options} }}"),
-                    *[(EXPOSED, "found", 7)] * count,
+                    *expected,
                 )
 
     def test_allowed_names_through_entries(self):
@@ -837,7 +849,7 @@ class Shapes(Case):
               res.sendStatus(204);
             });
             """,
-            (DECIDES, "found", 12),
+            (DECIDES, "check", 12),
         )
 
     def test_replaced_relation_is_silent(self):
@@ -876,7 +888,7 @@ class Shapes(Case):
         path = "app/api/pay/route.ts"
         self.found(NEXT, path, text.replace("LIMIT", "amount > bill.price"))
         self.found(
-            NEXT, path, text.replace("LIMIT", "amount > 5000"), (DECIDES, "found", 8)
+            NEXT, path, text.replace("LIMIT", "amount > 5000"), (DECIDES, "check", 8)
         )
 
 
@@ -900,9 +912,14 @@ class Accuracy(Case):
             """
         every, one = '"passwordHash", "resetToken"', '"resetToken"'
         self.found(NEXT, "app/actions.ts", page.format(names=every))
-        self.found(
-            NEXT, "app/actions.ts", page.format(names=one), (EXPOSED, "found", 8)
-        )
+        for base, certainty in ((NEXT, "check"), ({**NEXT, **CALLER}, "found")):
+            with self.subTest(certainty):
+                self.found(
+                    base,
+                    "app/actions.ts",
+                    page.format(names=one),
+                    (EXPOSED, certainty, 8),
+                )
 
     def test_many_server_actions_in_one_file(self):
         actions = "".join(
@@ -923,7 +940,7 @@ class Accuracy(Case):
         ]
         self.assertEqual(len(lines), 5)
         self.found(
-            NEXT, "app/actions.ts", text, *((DECIDES, "found", n) for n in lines)
+            NEXT, "app/actions.ts", text, *((DECIDES, "check", n) for n in lines)
         )
 
     def test_sqlmodel(self):
@@ -986,7 +1003,7 @@ class Accuracy(Case):
             """,
             (EXPOSED, "found", 37),
             (EXPOSED, "found", 41),
-            (DECIDES, "found", 45),
+            (DECIDES, "check", 45),
             (UPLOAD, "found", 51),
         )
 
@@ -1021,7 +1038,7 @@ class Accuracy(Case):
                 return jsonify(ok=True)
             """,
             (EXPOSED, "found", 12),
-            (EXPOSED, "found", 23),
+            (EXPOSED, "check", 23),
         )
 
     def test_body_in_the_log_of_a_sign_in(self):
@@ -1039,7 +1056,7 @@ class Accuracy(Case):
               res.json({ ok: Boolean(req.body.text) });
             });
             """,
-            (EXPOSED, "found", 3),
+            (EXPOSED, "check", 3),
         )
 
     def test_names_of_settings_in_the_log_are_silent(self):
@@ -1064,7 +1081,7 @@ class Accuracy(Case):
             """
         self.found(base, "worker.js", text)
         text = text.replace("req.data", "req.body")
-        self.found(base, "worker.js", text, (DECIDES, "found", 3))
+        self.found(base, "worker.js", text, (DECIDES, "check", 3))
 
     def test_order_that_is_written_as_paid(self):
         base = {
@@ -1215,7 +1232,7 @@ class Fastify(Case):
               reply.send(users);
             });
             """,
-            (DECIDES, "found", 4),
+            (DECIDES, "check", 4),
             (EXPOSED, "found", 9),
             (EXPOSED, "found", 13),
         )
@@ -1273,7 +1290,7 @@ class Supabase(Case):
               return Response.json(data);
             }
             """,
-            (DECIDES, "found", 5),
+            (DECIDES, "check", 5),
             (EXPOSED, "check", 10),
         )
 
@@ -1335,8 +1352,8 @@ class Flask(Case):
                 user = User.query.get(key)
                 return jsonify({"email": user.email, "hash": user.hashed_password})
             """,
-            (DECIDES, "found", 11),
-            (DECIDES, "found", 21),
+            (DECIDES, "check", 11),
+            (DECIDES, "check", 21),
             (EXPOSED, "found", 29),
         )
 
@@ -1511,7 +1528,7 @@ class FastApi(Case):
             def safe(db: Session = Depends(get_db)):
                 return db.query(User).all()
             """,
-            (DECIDES, "found", 24),
+            (DECIDES, "check", 24),
             (EXPOSED, "found", 32),
         )
 
@@ -1556,7 +1573,7 @@ class FastApi(Case):
                 db.execute(update(User).where(User.id == 1).values(**fields))
                 return {}
             """,
-            (DECIDES, "found", 16),
+            (DECIDES, "check", 16),
         )
 
     def test_body_model_without_protected_fields_is_silent(self):
@@ -1631,7 +1648,7 @@ class Django(Case):
             def members(request):
                 return JsonResponse({"all": list(Member.objects.values())})
             """,
-            (DECIDES, "found", 12),
+            (DECIDES, "check", 12),
             (DECIDES, "check", 18),
             (EXPOSED, "found", 23),
         )
@@ -1717,8 +1734,8 @@ class Django(Case):
                 queryset = Note.objects.all()
                 serializer_class = NoteFields
             """,
-            (DECIDES, "found", 7),
-            (EXPOSED, "found", 20),
+            (DECIDES, "check", 7),
+            (EXPOSED, "check", 20),
             (DECIDES, "check", 25),
         )
 
@@ -1822,7 +1839,7 @@ class Keys(Case):
         ):
             with self.subTest(loop):
                 text = f"{self.START}              {loop}{self.END}"
-                self.found(self.BASE, "app.js", text, (DECIDES, "found", 6))
+                self.found(self.BASE, "app.js", text, (DECIDES, "check", 6))
 
     def test_loops_over_allowed_names_are_silent(self):
         for loop in (
@@ -1900,8 +1917,8 @@ class Sql(Case):
               res.sendStatus(204);
             });
             """,
-            (DECIDES, "found", 5),
-            (DECIDES, "found", 11),
+            (DECIDES, "check", 5),
+            (DECIDES, "check", 11),
             (EXPOSED, "found", 16),
         )
 
@@ -2045,8 +2062,9 @@ class Nest(Case):
         main = """
             import { NestFactory } from "@nestjs/core";
             import { Clean } from "./clean";
+            import { UsersController } from "./users.controller";
             async function start() {
-              const app = await NestFactory.create({});
+              const app = await NestFactory.create({ controllers: [UsersController] });
               app.useGlobalInterceptors(new Clean());
             }
             start();
@@ -2182,10 +2200,10 @@ class Others(Case):
                   db.user.update({ where: { id: input.id }, data: { role: input.role } })),
             });
             """,
-            (DECIDES, "found", 8),
+            (DECIDES, "check", 8),
             (EXPOSED, "found", 8),
             (EXPOSED, "found", 12),
-            (EXPOSED, "found", 16),
+            (EXPOSED, "check", 16),
         )
 
     def test_remix(self):
@@ -2205,7 +2223,7 @@ class Others(Case):
               return json({ user });
             }
             """,
-            (DECIDES, "found", 5),
+            (DECIDES, "check", 5),
             (EXPOSED, "found", 10),
         )
 
@@ -2243,7 +2261,7 @@ class Others(Case):
               res.json(await Account.findAll());
             });
             """,
-            (DECIDES, "found", 4),
+            (DECIDES, "check", 4),
             (EXPOSED, "found", 15),
         )
 
@@ -2523,8 +2541,8 @@ class Logs(Case):
         """
         note = "export function note(what) { console.log(what); }\n"
         for writes, expected in (
-            ("console.log(body)", ((EXPOSED, "found", 7),)),
-            ("console.log(body.password)", ((EXPOSED, "found", 7),)),
+            ("console.log(body)", ((EXPOSED, "check", 7),)),
+            ("console.log(body.password)", ((EXPOSED, "check", 7),)),
             ("console.log(user)", ((EXPOSED, "found", 7),)),
             ("console.log(user.passwordHash)", ((EXPOSED, "found", 7),)),
             ("console.log(body.refreshToken)", ((EXPOSED, "check", 7),)),
@@ -2564,7 +2582,7 @@ class Robust(Case):
               app.post("/y", { ...req.request }, (request, response) => response.end());
             }
             """,
-            (DECIDES, "found", 4),
+            (DECIDES, "check", 4),
         )
 
     def test_function_with_much_to_follow_gets_a_second_turn(self):
@@ -2672,7 +2690,7 @@ class Kept(Case):
               return Response.json({ ok: true });
             }
             """,
-            (DECIDES, "found", 4),
+            (DECIDES, "check", 4),
         )
 
     FLASK = """
@@ -2782,7 +2800,7 @@ class Decided(Case):
         """
         for test, expected in (
             ('role && session.role === "admin"', ()),
-            ("role", ((DECIDES, "found", 10),)),
+            ("role", ((DECIDES, "check", 10),)),
         ):
             with self.subTest(test):
                 self.found(
@@ -2809,7 +2827,7 @@ class Decided(Case):
               return new Response(null);
             }
             """,
-            (DECIDES, "found", 9),
+            (DECIDES, "check", 9),
         )
 
     def test_middleware_is_read_and_not_only_its_name(self):
@@ -2841,10 +2859,10 @@ class Decided(Case):
         };
         """
         for files, expected in (
-            ({"first.js": nobody.replace("NEXT", "null")}, ((DECIDES, "found", 5),)),
+            ({"first.js": nobody.replace("NEXT", "null")}, ((DECIDES, "check", 5),)),
             ({"first.js": nobody.replace("NEXT", "new Error('no')")}, ()),
             ({"first.js": chief}, ()),
-            ({"first.js": counts}, ((DECIDES, "found", 5),)),
+            ({"first.js": counts}, ((DECIDES, "check", 5),)),
             ({}, ((DECIDES, "check", 5),)),
         ):
             with self.subTest(files):
@@ -2874,7 +2892,7 @@ class Decided(Case):
             return "", 204
         """
         made = "\nfrom flask_sqlalchemy import SQLAlchemy\ndb = SQLAlchemy()\n"
-        for wrong, expected in (("!=", ()), ("==", ((DECIDES, "found", 17),))):
+        for wrong, expected in (("!=", ()), ("==", ((DECIDES, "check", 17),))):
             with self.subTest(wrong):
                 self.found(
                     {"models.py": SQLALCHEMY + made},
@@ -2897,7 +2915,7 @@ class Decided(Case):
         module.exports = mongoose.model("Item", new mongoose.Schema({ price: Number }));
         """
         self.found({}, "app.js", text, (DECIDES, "check", 4))
-        self.found({"models/item.js": item}, "app.js", text, (DECIDES, "found", 4))
+        self.found({"models/item.js": item}, "app.js", text, (DECIDES, "check", 4))
 
     def test_price_that_is_only_offered(self):
         base = {
@@ -2919,7 +2937,7 @@ class Decided(Case):
         """
         for name, expected in (
             ("offeredPrice", ((DECIDES, "check", 4),)),
-            ("total", ((DECIDES, "found", 4),)),
+            ("total", ((DECIDES, "check", 4),)),
         ):
             with self.subTest(name):
                 self.found(base, "app.js", text.replace("FIELD", name), *expected)
@@ -3041,6 +3059,137 @@ class Decided(Case):
                 return "", 204
             """,
         )
+
+
+class Certain(Case):
+    """What is found, and what is only a question."""
+
+    BASE = {
+        "models/user.js": """
+            const mongoose = require("mongoose");
+            module.exports = mongoose.model("User", new mongoose.Schema({
+              email: String, passwordHash: String, resetCode: String }));
+            """,
+    }
+    USERS = """
+        const router = require("express").Router();
+        const User = require("../models/user");
+        router.get("/", async (req, res) => {
+          res.json(await User.find());
+        });
+        module.exports = router;
+        """
+    APP = """
+        const express = require("express");
+        const app = express();
+        app.use("/users", require("./routes/users"));
+        app.listen(3000);
+        """
+
+    def test_code_that_nothing_loads_is_a_question(self):
+        base = {**self.BASE, "index.js": self.APP}
+        self.found(base, "routes/users.js", self.USERS, (EXPOSED, "found", 4))
+        self.found(base, "routes/old.js", self.USERS, (EXPOSED, "check", 4))
+        marked = self.USERS.replace(
+            "router.get", "// An example, not used\n        router.get"
+        )
+        self.found(base, "routes/users.js", marked, (EXPOSED, "check", 5))
+
+    def test_comment_that_only_gives_an_example_changes_nothing(self):
+        base = {**self.BASE, "index.js": self.APP}
+        for note in ("See https://example.com/users", "Such as a list, for example"):
+            with self.subTest(note):
+                text = self.USERS.replace(
+                    "router.get", f"// {note}\n        router.get"
+                )
+                self.found(base, "routes/users.js", text, (EXPOSED, "found", 5))
+
+    def test_folder_of_examples_is_a_question(self):
+        app = self.APP.replace("./routes", "./examples")
+        self.found(
+            {**self.BASE, "index.js": app},
+            "examples/users.js",
+            self.USERS,
+            (EXPOSED, "check", 4),
+        )
+
+    def test_one_field_that_opens_no_account_is_a_question(self):
+        one = """
+            const app = require("express")();
+            const User = require("./models/user");
+            app.get("/me/:id", async (req, res) => {
+              const user = await User.findById(req.params.id);
+              res.json({ value: user.FIELD });
+            });
+            """
+        for field, certainty in (("passwordHash", "found"), ("resetCode", "check")):
+            with self.subTest(field):
+                self.found(
+                    self.BASE,
+                    "app.js",
+                    one.replace("FIELD", field),
+                    (EXPOSED, certainty, 5),
+                )
+
+    def test_settings_in_the_log(self):
+        for text, expected in (
+            ("`Key: ${!!process.env.STORE_TOKEN}`", ()),
+            ("process.env.STORE_TOKEN ? 'yes' : 'no'", ()),
+            (
+                "process.env.STORE_URL && process.env.STORE_TOKEN",
+                ((EXPOSED, "check", 1),),
+            ),
+        ):
+            with self.subTest(text):
+                self.found({}, "app.js", f"\nconsole.log({text});\n", *expected)
+
+    def test_helper_that_is_passed_by_name_answers_nobody(self):
+        self.found(
+            self.BASE,
+            "app.js",
+            """
+            const app = require("fastify")();
+            const User = require("./models/user");
+            const { queue } = require("./queue");
+            function open(user) { return { id: user.id, email: user.email }; }
+            async function refresh(user) {
+              return queue(user.id, async () => {
+                return await User.findById(user.id);
+              });
+            }
+            app.get("/users", async () => {
+              const users = await User.find();
+              const fresh = await Promise.all(users.map(refresh));
+              return fresh.map(open);
+            });
+            """,
+        )
+
+    def test_size_that_a_pipe_checks(self):
+        text = """
+            import { Controller, ParseFilePipeBuilder, Post, UploadedFile, UseInterceptors } from "@nestjs/common";
+            import { FileInterceptor } from "@nestjs/platform-express";
+            import { memoryStorage } from "multer";
+            @Controller("photos")
+            export class PhotosController {
+              @Post()
+              @UseInterceptors(FileInterceptor("photo", { storage: memoryStorage() }))
+              add(@UploadedFile(PIPE) photo) {
+                return { size: photo.size };
+              }
+            }
+            """
+        pipe = (
+            "new ParseFilePipeBuilder().addMaxSizeValidator({ maxSize: 5000 }).build()"
+        )
+        # By then the whole file is in memory, so it stays a question.
+        self.found({}, "app.ts", text.replace("PIPE", pipe), (UPLOAD, "check", 7))
+        limited = text.replace(
+            "memoryStorage() }", "memoryStorage(), limits: { fileSize: 5000 } }"
+        )
+        self.assertNotEqual(limited, text)
+        self.found({}, "app.ts", limited.replace("PIPE", pipe))
+        self.found({}, "app.ts", text.replace("PIPE", '"photo"'), (UPLOAD, "found", 7))
 
 
 if __name__ == "__main__":

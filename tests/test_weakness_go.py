@@ -23,6 +23,11 @@ def line_of(files, path, text):
     return next(n for n, line in enumerate(lines, 1) if text in line)
 
 
+OLD = {
+    "go.mod": "module shop.example/app\n\ngo 1.21\n"
+}  # numbers without a random start
+
+
 class Go(unittest.TestCase):
     def check(self, files, *expected, complete=True):
         """expected: (rule, certainty, path, part of the line)."""
@@ -1565,10 +1570,22 @@ class Settings(Go):
             w.Header().Set("Access-Control-Allow-Origin", origin)
             w.Header().Set("Access-Control-Allow-Credentials", "true")
         """
-        self.handler(
-            allow.replace("ORIGIN", 'origin := r.Header.Get("Origin")'),
-            ("unsafe-cookie-or-cors", "found", "Allow-Origin"),
-        )
+        asked = allow.replace("ORIGIN", 'origin := r.Header.Get("Origin")')
+        cookie = """
+            func enter(w http.ResponseWriter) {
+            \thttp.SetCookie(w, &http.Cookie{Name: "session", Value: made(), HttpOnly: true, MORE})
+            }
+        """
+        for more, certainty in (
+            ("", "check"),
+            (cookie.replace("MORE", "Secure: true"), "found"),
+            (cookie.replace("MORE", "SameSite: http.SameSiteLaxMode"), "check"),
+        ):
+            self.handler(
+                asked,
+                ("unsafe-cookie-or-cors", certainty, "Allow-Origin"),
+                more=textwrap.dedent(more),
+            )
         self.handler(allow.replace("ORIGIN", 'origin := "https://shop.example"'))
         self.check(
             {
@@ -1631,7 +1648,9 @@ class Settings(Go):
             text += "\t\tCheckRedirect: nil,\n\t\tTransport: &http.Transport{\n"
             text += "\t\t\tTLSClientConfig: &tls.Config{\n"
             text += "".join(f"\t\t\t\t{row},\n" for row in rows)
-            return text + "\t\t\t},\n\t\t},\n\t}\n\treturn &kept\n}\n"
+            return (
+                text + "\t\t\t},\n\t\t},\n\t}\n\treturn &kept\n}\n\nvar open = Open\n"
+            )
 
         skip, path = "InsecureSkipVerify: true", "checkout/client.go"
         for rows, certainty in (
@@ -1657,6 +1676,8 @@ class Settings(Go):
                 "net/http"
             )
 
+            var run = NAME
+
             func NAME() {
                 http.DefaultTransport = &http.Transport{
                     TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -1668,6 +1689,101 @@ class Settings(Go):
                 {"client.go": text.replace("NAME", name)},
                 ("unsafe-transport", certainty, "client.go", "InsecureSkipVerify"),
             )
+
+    def test_code_that_does_not_run_or_is_for_administrators(self):
+        shop = """
+            package main
+
+            import (
+                "database/sql"
+
+                "github.com/gin-gonic/gin"
+                "guards.example/guard"
+                "shop.example/app/used"
+            )
+
+            var db *sql.DB
+
+            func show(c *gin.Context) {
+                db.Query("SELECT * FROM items WHERE id = " + c.Query("id"))
+            }
+
+            func main() {
+                used.Start()
+                r := gin.New()
+                r.GET("/items", LAYERshow)
+                r.Run()
+            }
+        """
+        client = """
+            package PLACE
+
+            import (
+                "crypto/tls"
+                "net/http"
+            )
+
+            func Start() {
+                http.DefaultTransport = &http.Transport{
+                    TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+                }
+            }
+        """
+        for layer, place, first, second in (
+            ("", "used", "found", "found"),
+            ("RequireAdmin(), ", "used", "check", "found"),
+            ('RequireRole("admin"), ', "used", "check", "found"),
+            ('guard.RequireRole("admin"), ', "used", "check", "found"),
+            ('guard.RequireRole("member"), ', "used", "found", "found"),
+            ("", "left", "found", "check"),
+        ):
+            path = f"{place}/client.go"
+            with self.subTest(layer=layer, place=place):
+                result = scan(
+                    {
+                        "main.go": shop.replace("LAYER", layer),
+                        path: client.replace("PLACE", place),
+                        "auth.go": """
+                            package main
+
+                            import "github.com/gin-gonic/gin"
+
+                            func RequireAdmin() gin.HandlerFunc { return check }
+                            func RequireRole(name string) gin.HandlerFunc { return check }
+                            func check(c *gin.Context) { c.Next() }
+                        """,
+                    }
+                )
+                self.assertEqual(result["failed"], [])
+                said = {e["class"]: e["certainty"] for e in result["entries"]}
+                self.assertEqual(said["sql-injection"], first)
+                self.assertEqual(said["unsafe-transport"], second)
+
+    def test_numbers_among_arguments_and_keys(self):
+        text = """
+            package main
+
+            import (
+                "math/rand"
+
+                "github.com/gin-gonic/gin"
+            )
+
+            func Authenticate(role string, level int) gin.HandlerFunc {
+                return func(c *gin.Context) { c.Next() }
+            }
+
+            func show(c *gin.Context) {
+                c.JSON(200, map[int]int{7: rand.Intn(9)})
+            }
+
+            func main() {
+                r := gin.New()
+                r.GET("/items", Authenticate("ROLE_ADMIN", 5), show)
+                r.Run()
+            }
+        """
+        self.assertEqual(scan(OLD | {"main.go": text})["failed"], [])
 
     def test_random_numbers(self):
         files = {
@@ -1705,6 +1821,8 @@ class Settings(Go):
 
                 type User struct{ ResetToken, Color string }
 
+                var run = Reset
+
                 func Reset(u *User) {
                     u.Color = text.Random(6)
                     u.ResetToken = text.Random(32)
@@ -1719,7 +1837,8 @@ class Settings(Go):
             """,
         }
         (entry,) = self.check(
-            files, ("weak-random", "found", "account/account.go", "u.ResetToken")
+            OLD | files,
+            ("weak-random", "found", "account/account.go", "u.ResetToken"),
         )
         self.assertEqual(entry["steps"][0]["path"], "text/text.go")
 
@@ -1729,16 +1848,49 @@ class Settings(Go):
 
             import "RAND"
 
+            var run = fill
+
             func fill(u *User) {
                 u.Token = rand.Uint64()
             }
         """
         path = "account/account.go"
-        for name, certainty in (("math/rand", "found"), ("math/rand/v2", "check")):
-            self.check(
-                {path: text.replace("RAND", name)},
-                ("weak-random", certainty, path, "rand.Uint64"),
-            )
+        seed = {
+            "start.go": """
+                package main
+
+                import (
+                    "math/rand"
+                    "time"
+
+                    _ "shop.example/app/account"
+                )
+
+                func main() {
+                    rand.Seed(time.Now().UnixNano())
+                }
+            """
+        }
+        for name, goes, more, certainty in (
+            ("math/rand", 21, {}, "found"),
+            ("math/rand", 22, {}, "check"),
+            ("math/rand", 23, seed, "found"),
+            ("math/rand", 24, seed, "check"),
+            ("math/rand/v2", 22, {}, "check"),
+        ):
+            with self.subTest(name=name, goes=goes, seed=bool(more)):
+                self.check(
+                    {
+                        "go.mod": f"module shop.example/app\n\ngo 1.{goes}\n",
+                        path: text.replace("RAND", name),
+                        **more,
+                    },
+                    ("weak-random", certainty, path, "rand.Uint64"),
+                )
+        own = text.replace("RAND", "math/rand").replace(
+            "rand.Uint64()", "rand.New(rand.NewSource(1)).Uint64()"
+        )
+        self.check({path: own}, ("weak-random", "found", path, "Uint64"))
 
     def test_who_relies_on_a_random_number(self):
         text = """
@@ -1763,7 +1915,7 @@ class Settings(Go):
         path = "account/account.go"
         for name, certainty in (("Password", "found"), ("Label", "check")):
             self.check(
-                {path: text.replace("FIELD", name)},
+                OLD | {path: text.replace("FIELD", name)},
                 ("weak-random", certainty, path, "rand.Intn"),
             )
         plain = text.replace("randomToken", "letters").replace("FIELD", "Salt")

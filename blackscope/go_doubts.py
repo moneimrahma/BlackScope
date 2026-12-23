@@ -7,6 +7,7 @@ stands before a dangerous call and can leave the function, the result is a quest
 
 import re
 
+from . import go_access
 from . import go_syntax as go
 from .go_routes import children, flat, walk
 from .go_types import Func
@@ -25,6 +26,8 @@ EXAMPLE = "This is in a folder with examples. Is it used by the app?"
 EXAMPLES = re.compile(r"(?i)(?:^|/)_?(?:examples?|samples?|demos?)/")
 TAKEN = "Signs are taken out of the input or doubled before this. Is that enough here?"
 UNUSED = "Does anything still use this function?"
+APART = "No program in this project uses this folder. Does it still run somewhere?"
+ADMIN = "Only administrators seem to get here. May each of them do this?"
 # Functions of the standard library that compare input with something of the app.
 COMPARE = frozenset(
     (
@@ -53,6 +56,12 @@ class Doubts:
     def __init__(self, world):
         self.world, self.by_path, self.known = world, {}, None
         self.ends = {}
+        self.reached = self.admins = None
+        self.packages = {
+            source.path: package
+            for package in world.packages.values()
+            for source in package.sources
+        }
         self.early = None  # {part of the address: functions that read it beforehand}
         for function in world.functions:
             self.by_path.setdefault(function.path, []).append(function)
@@ -62,10 +71,9 @@ class Doubts:
         way = [(step, self.function(step)) for step in steps]
         if any(function is None for _, function in way):
             return None  # a value of a package
-        if steps[0].what != ENTRY and not self.used(way[0][1]):
-            return UNUSED
-        if EXAMPLES.search(steps[-1].path):
-            return EXAMPLE
+        for step, _ in way:
+            if idle := self.idle(step):
+                return idle
         if self.before(way[0][1], steps[0].line):
             return EARLY
         for node in walk(way[0][1].node.body or ()):
@@ -97,6 +105,46 @@ class Doubts:
                 return TAKEN
             position = last + 1
         return None
+
+    def idle(self, step):
+        """A question if the code at this step never runs, only shows how something is
+        done, or is only for administrators."""
+        if EXAMPLES.search(step.path):
+            return EXAMPLE
+        if not self.runs(step.path):
+            return APART
+        function = self.function(step)
+        if function is None:
+            return None
+        if not self.used(function):
+            return UNUSED
+        if self.admins is None:
+            self.admins = go_access.for_admins(self.world)
+        return ADMIN if function in self.admins else None
+
+    def runs(self, path):
+        """Whether a program of the project imports the folder of a file. A project
+        without a program is a library, of which nobody can say that here."""
+        if self.reached is None:
+            waiting = [
+                package
+                for package in self.world.packages.values()
+                if package.name == "main"
+                and any(s.path not in self.world.tests for s in package.sources)
+                and not EXAMPLES.search(package.sources[0].path)
+            ]
+            self.reached = set()
+            while waiting:
+                package = waiting.pop()
+                if package.path in self.reached:
+                    continue
+                self.reached.add(package.path)
+                for source in package.sources:
+                    for _, name in source.file.imports:
+                        if other := self.world.packages.get(self.world.found(name)):
+                            waiting.append(other)
+        package = self.packages.get(path)
+        return not self.reached or not package or package.path in self.reached
 
     def function(self, step):
         found = None

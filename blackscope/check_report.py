@@ -29,6 +29,7 @@ LIMITS = (
     "Each result is an observation by BlackScope, not a confirmed vulnerability. A person has to decide.",
     "Nothing found does not mean that nothing is there. BlackScope knows certain frameworks and kinds of weaknesses, and it does not see how the program runs.",
     "Files that were skipped or read only in part can hold more.",
+    "Test code is searched for some kinds of weaknesses only. In test files of Go and Java, for example, input that reaches a dangerous place is not looked for. The report does not list what is left out there.",
     "A result that is missing from a later scan is not present in that scan. That does not show that it was fixed.",
     *CRYPTO_LIMITS[2:3],
     *CRYPTO_LIMITS[5:7],
@@ -68,6 +69,11 @@ UPDATE = "update-package"
 REJECTED = "false-positive"
 SOURCE = "BlackScope code check"
 WAY = " Way: "
+PARTLY = (
+    "BlackScope finds only a part of all weaknesses. It can miss, for example, a record",
+    "that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy.",
+    "Check yourself who may read and change each record.",
+)
 UNREAD = "Not all code and settings were read, so there may be more."
 
 
@@ -322,8 +328,10 @@ def headline(report):
             yield missing
     elif summary["failed"]:
         yield f"No problem was found, but {missing}"
+        yield from PARTLY
     else:
         yield "No problem was found that the code itself shows."
+        yield from PARTLY
     if total := sum(check.values()):
         yield f"{many(total, 'more point')} {'needs' if total == 1 else 'need'} an answer from a person."
     if total := summary.get("answered"):  # Missing in older records.
@@ -594,7 +602,7 @@ def _fixes(report):
     text = "\n## Fix, the most serious first\n"
     found = causes(report, FOUND)
     if not found:
-        return text + f"\n{next(headline(report))}\n"
+        return text + f"\n{' '.join([next(headline(report)), *PARTLY])}\n"
     for number, (step, held) in enumerate(found, 1):
         level = held[0]["severity"].capitalize()
         text += f"\n### {number}. {level}: {escape(step['title'])}\n\n"
