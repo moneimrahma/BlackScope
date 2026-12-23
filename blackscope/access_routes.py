@@ -118,8 +118,12 @@ SAYS_SO = re.compile(
     "(?:require|ensure)_?(?:log_?in|sign_?in|auth(?:entication)?|admin|user)|"
     "is_?(?:authori[sz]ed|authenticated).*"
 )
+# What only those know who were given it. A zipCode or a country_code is none.
 CODES = re.compile(
-    "(?i)(?:[a-z_]+_)?code|[a-z]+Code|(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
+    "(?i)(?:(?:access|activation|auth|booking|claim|confirm(?:ation)?|download|event|guest|"
+    "invit(?:e|ation)|join|login|meeting|pairing|pin|public|redeem|referral|reset|room|secret|"
+    "session|share|short|tracking|unique|verif(?:y|ication)|view)_?)?code|"
+    "(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
 )
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEYS = frozenset(("token", "key", "secret"))
@@ -2541,8 +2545,9 @@ class App:
                     # to a cookie, such as the cart of a guest, is none.
                     seen.signed |= USER in query.marks or query.kind == READ
                     # The user and the id together: whoever does not belong there gets
-                    # nothing. That says something about this id only.
-                    if REQ in query.marks:
+                    # nothing. That says something about this id only. A job that gets
+                    # both looks nothing up.
+                    if REQ in query.marks and query.kind != JOB:
                         scoped.append(query)
         # An id that was looked up together with one that the visitor may use is his too.
         # If nothing depends on that look-up, the rest is a question.

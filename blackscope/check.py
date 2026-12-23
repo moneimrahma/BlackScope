@@ -235,7 +235,8 @@ def run(args):
         )
         findings, report["findings_left_out"] = check_report.findings(report)
         report["tracked_in"] = None
-        if args.track and findings["findings"]:
+        # A known record also learns that nothing is left. A new one would stay empty.
+        if args.track and (args.track != NEW or findings["findings"]):
             report["tracked_in"] = track(encode(findings), start, args, folder)
     report["findings_file"] = findings
     save(

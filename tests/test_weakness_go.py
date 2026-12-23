@@ -1756,6 +1756,32 @@ class Settings(Go):
                 self.assertEqual(said["sql-injection"], first)
                 self.assertEqual(said["unsafe-transport"], second)
 
+    def test_numbers_among_arguments_and_keys(self):
+        text = """
+            package main
+
+            import (
+                "math/rand"
+
+                "github.com/gin-gonic/gin"
+            )
+
+            func Authenticate(role string, level int) gin.HandlerFunc {
+                return func(c *gin.Context) { c.Next() }
+            }
+
+            func show(c *gin.Context) {
+                c.JSON(200, map[int]int{7: rand.Intn(9)})
+            }
+
+            func main() {
+                r := gin.New()
+                r.GET("/items", Authenticate("ROLE_ADMIN", 5), show)
+                r.Run()
+            }
+        """
+        self.assertEqual(scan(OLD | {"main.go": text})["failed"], [])
+
     def test_random_numbers(self):
         files = {
             "text/text.go": """

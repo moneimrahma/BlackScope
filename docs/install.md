@@ -112,7 +112,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
 python -m pip install --no-build-isolation --no-index .
-python -m unittest discover -s tests
+python scripts/run_tests.py
 ```
 
 After an edit, repeat the last `pip install` with `--force-reinstall`. Remove it

@@ -319,8 +319,10 @@ class Reader:
             if not last and self.tells(item[0]):
                 # Authenticate("ROLE_ADMIN", settings)
                 for arg in args:
-                    asked = tokens(getattr(arg, "value", None) or "")
-                    if isinstance(arg, go.Text) and asked & STRONG and not asked & WEAK:
+                    asked = (
+                        tokens(arg.value or "") if isinstance(arg, go.Text) else set()
+                    )
+                    if asked & STRONG and not asked & WEAK:
                         found.signed = found.role = True
             if not (found.signed or found.role):
                 if not last or CHECKING.match(item[0].name.rpartition(".")[2]):

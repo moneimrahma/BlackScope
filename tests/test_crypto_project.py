@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from blackscope import code_scan, crypto_project, crypto_scan
+from blackscope import code_scan, crypto_outline, crypto_project, crypto_scan
 from tests.test_crypto_check import Code
 
 RSA = "from cryptography.hazmat.primitives.asymmetric import rsa\n"
@@ -18,6 +18,9 @@ class Project(Code):
     def setUp(self):
         super().setUp()
         (self.code / "app.py").unlink()
+        self.across = patch.object(crypto_outline, "ACROSS_FILES", True)
+        self.across.start()
+        self.addCleanup(patch.stopall)
 
     def found(self, files):
         """{(path, line): [(algorithm, size or curve, classes)]}, the same for check."""
@@ -34,6 +37,28 @@ class Project(Code):
             what = e["algorithm"], size, tuple(e["classes"])
             found.setdefault((e["path"], e["line"]), []).append(what)
         return found
+
+    def test_each_file_is_followed_alone_unless_it_is_switched_on(self):
+        self.across.stop()
+        files = {
+            "settings.py": "BITS = 1024\n",
+            "keys.py": RSA
+            + "from settings import BITS\nrsa.generate_private_key(65537, BITS)\n",
+            "sizes.mjs": "export const bits = 1024;\n",
+            "keys.mjs": NODE + 'import { bits } from "./sizes.mjs";\n'
+            'generateKeyPairSync("rsa", { modulusLength: bits });\n',
+        }
+        with patch.object(crypto_project, "connect") as connect:
+            found = self.found(files)
+        connect.assert_not_called()
+        self.assertEqual(
+            found,
+            {
+                ("keys.py", 3): [("RSA", None, LONG)],
+                ("keys.mjs", 3): [("RSA", None, LONG)],
+            },
+        )
+        self.assertEqual(self.result["alone"], [])
 
     def test_python(self):
         files = {
