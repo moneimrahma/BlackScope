@@ -208,6 +208,7 @@ WHOLE_QUESTION = (
 TENANT_QUESTION = "Can somebody move a record into the workspace or team of others by sending this field?"
 OPEN_QUESTION = "Does the schema remove or refuse fields that it does not name?"
 OTHERS_QUESTION = "Can anybody but an administrator reach this place?"
+ACTION_QUESTION = "Does a page in the browser call this server action? Then a visitor sees all it returns."
 RUNS_QUESTION = "Is this code in use? Nothing was seen that loads it, or it is marked as an example."
 PAYS = "The amount of a payment comes from the visitor"
 PAYS_QUESTION = (
@@ -368,7 +369,7 @@ class Judge:
                 self.models.add(found.models)
         self.models.add(tests)
         self.values = {p: f.values for p, f in facts.items() if f.values is not None}
-        self.facts, self.loaded = facts, None
+        self.facts, self.loaded, self.called_outside = facts, None, None
         # No visitor reaches the code of tests. Only its names are of use.
         self.app = {p: v for p, v in self.values.items() if not project.is_test(p)}
         declared = {p: f.declared for p, f in facts.items() if f.declared}
@@ -425,9 +426,31 @@ class Judge:
 
     def settled_for(self, entry):
         """Only code that runs, and that others than administrators reach, is found."""
-        if entry.certainty == CHECK or not self.aside(entry.path, entry.line):
+        if entry.certainty == CHECK:
             return entry
-        return replace(entry, certainty=CHECK, question=RUNS_QUESTION)
+        question = RUNS_QUESTION if self.aside(entry.path, entry.line) else None
+        if entry.api == "return" and self.only_inside(entry.path, entry.line):
+            question = question or ACTION_QUESTION
+        if question is None:
+            return entry
+        return replace(entry, certainty=CHECK, question=question)
+
+    def only_inside(self, path, line):
+        """Whether no code of the browser was seen that calls this server action."""
+        values = self.values.get(path)
+        if values is None or values.directive != "use server":
+            return False
+        if self.called_outside is None:
+            modules = self.project.names.modules
+            self.called_outside = {
+                name
+                for p, v in self.app.items()
+                if v.directive == "use client" and p in modules
+                for _, name in modules[p].imported.values()
+            }
+        named = [b for b in values.bodies if b.exported and b.line <= line]
+        name = max(named, key=lambda b: b.line).name if named else None
+        return name not in self.called_outside
 
     def aside(self, path, line):
         """Whether code is an example, or stands in a file that nothing loads."""
@@ -2159,7 +2182,7 @@ class Judge:
                     continue
             # Who runs a database or a mail server may be shown its password, and a
             # check in front of the route is not always seen.
-            unclear = unclear or not someone or single and not proves_who(strong)
+            unclear = unclear or not someone or not proves_who(strong)
             certainty = FOUND if strong and not unclear else CHECK
             shown = ", ".join(sorted(strong or names)[:4])
             here = context.but(
@@ -2268,8 +2291,7 @@ class Judge:
                 strong = [n for n in names if NEVER_SHOWN.fullmatch(words(n))]
                 if strong and "*" not in rec.drop:
                     shown = ", ".join(sorted(strong)[:4])
-                    sure = near and person(rec.model)
-                    sure = sure and (not single or proves_who(strong))
+                    sure = near and person(rec.model) and proves_who(strong)
                     self.add(
                         "private-data-exposed",
                         path,
