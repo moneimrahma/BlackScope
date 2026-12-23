@@ -2727,7 +2727,8 @@ def read(file):
         facts.started,
         facts.used,
         facts.named,
-        facts.code,
+        # A file of a language without rules does not count as read for this alone.
+        facts.code and file.language,
     )
     return facts if any(kept) else None
 
