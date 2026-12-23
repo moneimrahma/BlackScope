@@ -43,6 +43,8 @@ This page lists the important limits in one place. Each links to the detail.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
+- Test code is searched for [some kinds only](check.md#read-the-result), and the report does not
+  list what is left out there.
 - Folders named like a lesson, such as `lesson-03` or `day13`, count as samples when secrets and
   unsafe settings are judged. Terraform and other cloud settings are not read.
 - An advisory is about a package. Whether your code uses the weak part is [not
