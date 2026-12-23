@@ -27,9 +27,9 @@ SECRET = re.compile(
 DEMO_DIGEST = "8b0764a9da5fc5b3ccfd7377f7ba94d34114f0173ffec08dbf98ee10ab257a18"
 EXAMPLE_REPORTS = Path("examples/reports")
 EXAMPLE_DIGESTS = {
-    "code-check-brief.txt": "e8ceb6c3f90a7d7548d40edcbb531be55897ecf2f980bd6ba417b3f350ee0fea",
-    "code-check.json": "00e3c212cf070db37e5cfd7fa2a221479277de12961cd79b3e1c1dd78ae4ff93",
-    "code-check.md": "16ad0daad546ccc46699839e8785e602fed23b5d1bf06989d3c67cd76da44200",
+    "code-check-brief.txt": "54af26931870b90e83643b11ec616ba29157830c64ddbe59e85415f038ad986c",
+    "code-check.json": "1cc24728075159242ea072dc18b51c8bb77df7edd4319da808d325d613cc1d68",
+    "code-check.md": "1a701160a479e18366c0a4514303375a20fb27199e089cfe60801ec20cb7466f",
     "code-check.txt": "3144c23540140d5919fc7829fb6fd1b2bc6e9af69fb706c58ad495e0e7908a07",
     "configuration-review.json": "3ceca4b9df8653520294ad5cdbcf2e9d4e22633723c207c4160c409b539ae303",
     "configuration-review.md": "059ea1f8abfd63ddfff98c84d40b403caa02b65e08c292ae9a7f275197370894",

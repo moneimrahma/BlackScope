@@ -1100,7 +1100,7 @@ const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.
     },
     "check-certificates": {
         "database": fix(
-            "Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls.",
+            "Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Then look at the connection address of the database: take out sslmode and every other ssl setting there, because in node-postgres they replace this object and cancel the repair. The provider of the database offers the certificate for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls.",
             """\
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,

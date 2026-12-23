@@ -546,7 +546,7 @@
         {
           "code": "const pool = new Pool({\n  connectionString: process.env.DATABASE_URL,\n  ssl: { ca: fs.readFileSync('certs/database-ca.pem', 'utf8') },\n});",
           "for": "For a connection to a database",
-          "text": "Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls."
+          "text": "Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Then look at the connection address of the database: take out sslmode and every other ssl setting there, because in node-postgres they replace this object and cancel the repair. The provider of the database offers the certificate for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls."
         }
       ],
       "first_step": "Find out why the check was switched off. Mostly it is a certificate made by yourself or an expired one.",
@@ -557,7 +557,7 @@
       ],
       "libraries": [
         "JavaScript and TypeScript: Take out only rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0. Keep the object around it, such as ssl or tls, even if it is then empty. For an authority of your own, set NODE_EXTRA_CA_CERTS to its certificate file when you start Node.js. It is added to the normal ones.",
-        "For a connection to a database: Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Its provider offers it for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. If its connection address has sslmode or other ssl settings, take them out there, because they replace this object. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls."
+        "For a connection to a database: Keep ssl, or the connection is no longer encrypted. Put the certificate of the authority of your database in place of rejectUnauthorized: false. Then look at the connection address of the database: take out sslmode and every other ssl setting there, because in node-postgres they replace this object and cancel the repair. The provider of the database offers the certificate for download. If the provider uses a well-known authority, an empty ssl: {} is enough. The example is for node-postgres. MySQL2 takes the same ssl, and compares the name of the server only with verifyIdentity: true. In ioredis the object is called tls."
       ],
       "replacement": "Take out only the one value that switches the check off, and keep the setting around it that switches the encryption on, such as ssl or tls. If the other side uses a certificate of its own authority, give the app that certificate to trust. Then the check still works.",
       "severity": "medium",

@@ -46,7 +46,7 @@ WORDS = re.compile(
     r"check(?!_marks).*|cli|console|errors|status|findings_.*|guidance|"
     r"weakness_(?:advice|brief|fix.*|recommend)|crypto_(?:brief|cli|recommend|report|store)"
 )
-NEVER_READ = {"dependency-folder", "cache-folder", "version-control"}
+NEVER_READ = {"dependency-folder", "cache-folder"}
 ALIKE = 0.5
 MOST_PAIRS = 20_000
 MOST_NAMED = 6
@@ -669,7 +669,8 @@ def _unseen(item, files, now, other):
 def _hidden(before, now):
     """Where lost code could be without any other sign: files that were not read last time
     either, and folders that are never read. Neither is a reason to doubt a result,
-    because then no result could ever be gone."""
+    because then no result could ever be gone. Folders of version control are not named:
+    every commit changes them."""
     files = sorted(now.code_unread().keys() & before.code_unread().keys())
     return files + sorted(p for p, why in now.unread.items() if why in NEVER_READ)
 
