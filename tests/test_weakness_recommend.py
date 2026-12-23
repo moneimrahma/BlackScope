@@ -701,6 +701,9 @@ class ExampleTests(unittest.TestCase):
         general, database = shown["examples"]
         self.assertEqual("For a connection to a database", database["for"])
         self.assertIn("Keep ssl,", database["text"])
+        step, _, after = database["text"].partition("rejectUnauthorized: false. ")
+        self.assertTrue(after.startswith("Then look at the connection address"))
+        self.assertIn("take out sslmode", after.split(". ")[0])
         self.assertIn("ssl: { ca:", database["code"])
         self.assertNotIn("rejectUnauthorized", database["code"])
         self.assertIn("Do not take out ssl or tls as a whole", shown["avoid"][0])
