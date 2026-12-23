@@ -19,7 +19,7 @@ No response time is guaranteed.
 | Current `main` | Yes |
 | Anything older | No. Upgrade as described in [Install](docs/install.md#upgrade). |
 
-There is no published release. In scope: anything that lets BlackScope act
+0.6.0 is an early preview, published only on GitHub. In scope: anything that lets BlackScope act
 without permission, reach a host outside the authorized one, expose private
 records, or accept altered evidence. The documented [limitations](docs/limitations.md)
 are known.

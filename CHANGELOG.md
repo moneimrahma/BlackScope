@@ -1,9 +1,9 @@
 # Changelog
 
-No version has been released. [What was measured](docs/measurements.md) names the
+0.6.0 is the first published version, an early preview. [What was measured](docs/measurements.md) names the
 commit of each result.
 
-## Unreleased · 0.6.0.dev0
+## 0.6.0 · early preview, 2026-12-23
 
 **Added**
 
