@@ -89,6 +89,11 @@ PATH_WRITES = frozenset(("write_bytes", "write_text", "open"))
 PYTHON_ONLY = frozenset(
     "POST GET FILES data json form validated_data query_params args".split()
 )
+SERIALIZES = frozenset("to_dict as_dict to_json serialize".split())
+LEAVES_OUT = re.compile(
+    r"(?i)_*(?:.*_)?(?:exclu\w*|hidden|hide|private|secrets?|sensitive|omit\w*|ignored?"
+    r"|protected|blacklist|serialize_rules)(?:_.*)?"
+)
 COPIES = frozenset("model_dump dict to_dict items entries copy get json".split())
 ONE_OF = frozenset(("find", "at", "pop", "shift", "findLast"))
 CONVERTS = frozenset(
@@ -391,6 +396,21 @@ def several(kind, items):
         if len(items) < 2:
             return items[0] if items else None
     return Many(kind, items)
+
+
+def fixed_texts(value):
+    """The fixed texts in one expression."""
+    waiting, found = [value], set()
+    for _ in range(5_000):
+        if not waiting:
+            break
+        item = waiting.pop()
+        if isinstance(item, tuple):
+            if len(item) == 2 and item[0] == "lit" and isinstance(item[1], str):
+                found.add(item[1])
+            else:
+                waiting += item
+    return found
 
 
 def leaves(meaning, limit=200):
@@ -1430,8 +1450,11 @@ class Reader:
             found = self.returned(own, args, plain.named)
             for item in within(found):
                 if isinstance(item, Of) and item.name in ("__table__", "__mapper__"):
-                    return replace(base, plain=True)  # Goes over all columns
+                    # Goes over all columns
+                    return self.left_out(replace(base, plain=True), own.body, plain)
             return found
+        if name in SERIALIZES and base.model.path.endswith(".py"):
+            return self.left_out(base, self.inherited(base, name), plain)
         if name in ("lean", "toObject", "to_dict", "toJSON"):
             if name == "toObject":
                 return replace(base, plain=True, drop=base.drop | base.model.cleaned)
@@ -1460,6 +1483,54 @@ class Reader:
             return None
         body = here.bodies[kind.methods[name]]
         return Fun(base.model.path, body, self.module(base.model.path), base)
+
+    def kinds(self, base):
+        """The class of a record in Python and all that it is made from."""
+        waiting, seen = [(base.model.path, base.model.name)], []
+        while waiting and len(seen) < 20:
+            path, name = waiting.pop(0)
+            here = self.values.get(path)
+            kind = here.classes.get(name) if here else None
+            if kind is None or (path, kind) in seen:
+                continue
+            seen.append((path, kind))
+            for other in kind.bases:
+                found = self.class_named(other, path)
+                if isinstance(found, Cls):
+                    waiting.append((found.file, found.kind.name))
+                elif isinstance(found, Kept):
+                    waiting.append((found.model.path, found.model.name))
+        return seen
+
+    def inherited(self, base, name):
+        """The body of a method that the class of a record has from another class."""
+        for path, kind in self.kinds(base):
+            if name in kind.methods:
+                return self.values[path].bodies[kind.methods[name]]
+        return None
+
+    def left_out(self, base, body, plain):
+        """A record without the names that its class or the call says to leave out."""
+        names = set()
+        for given in (*plain.args, *plain.named.values()):
+            names |= {str(i.value) for i in leaves(given) if isinstance(i, Lit)}
+        for _, kind in self.kinds(base):
+            for field_, value in kind.fields.items():
+                if LEAVES_OUT.fullmatch(field_):
+                    names |= {t.lstrip("-") for t in fixed_texts(value)}
+        if body is not None:
+            for does in body.does:
+                for part in (
+                    does.value,
+                    does.new,
+                    does.key,
+                    *(g[0] for g in does.guards),
+                ):
+                    names |= fixed_texts(part)
+        drop = {n for n in names if n in base.model.fields}
+        if not drop and (body is None or any(does.guards for does in body.does)):
+            drop = {"*"}  # What it leaves out could not be read.
+        return replace(base, drop=base.drop | drop)
 
     def mongoose_select(self, base, args):
         text = " ".join(

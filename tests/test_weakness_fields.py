@@ -1382,6 +1382,55 @@ class Flask(Case):
             (EXPOSED, "found", 16),
         )
 
+    def test_method_that_leaves_fields_out(self):
+        every = "{c.name: getattr(self, c.name) for c in self.__table__.columns}"
+        loop = """
+        left = self._left_out | (exclude or set())
+        result = {}
+        for c in self.__table__.columns:
+            if c.name in left:
+                continue
+            result[c.name] = getattr(self, c.name)
+        return result
+"""
+        loop = loop.replace("_left_out", "_serialize_exclude")
+        named = '_serialize_exclude = {"hashed_password"}'
+        other = '_serialize_exclude = {"email"}'
+        whole = f"\n        return {every}\n"
+        for body, field, call, expected in (
+            (loop, named, "to_dict()", ()),
+            (loop, other, "to_dict()", ((EXPOSED, "found", 6),)),
+            (loop, "", "to_dict()", ((EXPOSED, "check", 6),)),
+            (loop, "", 'to_dict(exclude={"hashed_password"})', ()),
+            (whole, "", "to_dict()", ((EXPOSED, "found", 6),)),
+            (None, "", "to_dict()", ((EXPOSED, "check", 6),)),
+            (None, 'serialize_rules = ("-hashed_password",)', "to_dict()", ()),
+        ):
+            with self.subTest(body=body, field=field, call=call):
+                mixin = "from sqlalchemy_serializer import SerializerMixin as Shown\n"
+                if body:
+                    mixin = "class Shown:\n    def to_dict(self, exclude=None):" + body
+                model = SQLALCHEMY.replace(
+                    "class User(Base):", "class User(Base, Shown):"
+                )
+                self.assertNotEqual(model, SQLALCHEMY)
+                self.found(
+                    {
+                        "shown.py": mixin,
+                        "models.py": f"from shown import Shown\n{model}\n    {field}\n",
+                    },
+                    "app.py",
+                    f"""
+                    from flask import Flask, jsonify
+                    from models import User
+                    app = Flask(__name__)
+                    @app.get("/users/<int:key>")
+                    def show(key):
+                        return jsonify(User.query.get(key).{call})
+                    """,
+                    *expected,
+                )
+
     def test_own_methods_of_a_model(self):
         for body, expected in (
             ('return {"id": self.id, "email": self.email}', ()),
@@ -1392,6 +1441,16 @@ class Flask(Case):
             (
                 "return {c.name: getattr(self, c.name) for c in self.__table__.columns}",
                 ((EXPOSED, "found", 8),),
+            ),
+            (
+                "return {c.name: getattr(self, c.name) for c in self.__table__.columns"
+                ' if c.name != "hashed_password"}',
+                (),
+            ),
+            (
+                "return {c.name: getattr(self, c.name) for c in self.__table__.columns"
+                " if c.name not in SECRET}",
+                ((EXPOSED, "check", 8),),
             ),
         ):
             with self.subTest(body):
