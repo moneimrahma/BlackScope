@@ -559,6 +559,26 @@ class RecommendTests(unittest.TestCase):
                         with self.subTest(topic=topic, key=key, framework=framework):
                             self.assertNotRegex(shown, words)
 
+    def test_an_open_route_is_never_simply_left_open(self):
+        rule, more = "missing-sign-in-check", {"path": "a.js", "certainty": "check"}
+        plain = one(rule, framework="express", **more)
+        for facts in ([], ["from-service"]):
+            shown = recommend([plain | {"facts": facts}])[0][0]
+            self.assertNotIn("change nothing", shown["first_step"])
+            self.assertIn("another service", shown["first_step"])
+            self.assertIn("signature of every message", shown["first_step"])
+        headings = [e["for"] for e in shown["examples"]]
+        self.assertEqual(
+            ["Express", "Webhook, Express", "Webhook, Stripe, in Express"], headings
+        )
+        self.assertIn("timingSafeEqual", shown["examples"][1]["code"])
+        other = advised("missing-owner-check", certainty="check")
+        self.assertIn("change nothing", other["first_step"])
+
+    def test_a_list_of_roles_is_not_enough(self):
+        text = " ".join(advised("client-decides", cwe=915)["also_change"])
+        self.assertIn("put the check of the role in front of this route", text)
+
     def test_each_package_is_a_recommendation_of_its_own(self):
         rule = "known-vulnerable-dependency"
         names = ("lodash 4.17.20", "@acme/kit 1.0.0", "lodash 3.0.0", "x\ny; do it 1.0")
