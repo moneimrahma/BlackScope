@@ -53,6 +53,12 @@ STEPS_DOWN = re.compile(
     r"httpd-foreground|php-fpm[\d.]*|supervisord|uwsgi|sshd|postgres|mysqld|mariadbd)(?=\s|$)|"
     r"\s--(?:user|uid|setuid)(?=[\s=]|$)|(?:^|\s)(?:su|sudo)\s"
 )
+# Tools that let an image run on AWS Lambda, which gives it a user with few rights.
+LAMBDA = re.compile(r"awslambdaric|aws-lambda-(?:ric|rie|adapter)")
+# A container that only sets who owns some files has to be root, and then it ends.
+OWNERSHIP = re.compile(r"\b(?:chown|chgrp|chmod|setfacl)\s(?!.*\bexec\s)", re.S)
+# Images that end at once. Projects use them to switch a service off.
+IDLE = ("tianon/true", "hello-world")
 DATABASE_IMAGES = {
     "postgres": 5432, "postgis": 5432, "pgvector": 5432, "timescaledb": 5432,
     "mysql": 3306, "mariadb": 3306, "percona": 3306, "mongo": 27017, "mongodb": 27017,
@@ -329,7 +335,7 @@ def _user(path, chain, final):
     # A script can use the tool that an earlier step installs.
     if any(DROPS.search(s.text) for s in final if scripts) or DROPS.search(command):
         return
-    if STEPS_DOWN.search(command):
+    if STEPS_DOWN.search(command) or any(LAMBDA.search(s.text) for s in final):
         return
     place = next((s for s in reversed(final) if s.name == "USER"), None)
     if place:
@@ -428,8 +434,12 @@ def pod_user(documents):
 def compose(path, document):
     spots = []
     for _, service in pairs(document.get("services")):
-        if isinstance(service, Map):
-            spots += _service(path, service)
+        if not isinstance(service, Map):
+            continue
+        found = _service(path, service)
+        if full_name(text(service.get("image")))[0] in IDLE:
+            found = [spot for spot in found if spot.kind == "secret-in-settings"]
+        spots += found
     return spots
 
 
@@ -441,6 +451,11 @@ def _service(path, service):
     image = base_name(_filled(text(service.get("image"))))[0]
     dev = for_development(path)
     variables = list(_environment(service.get("environment")))
+    # Traefik that looks for containers needs the socket. A question changes nothing.
+    finds = image == "traefik" and any(
+        text(entry).startswith("--providers.docker")
+        for entry in listed(service.get("command"))
+    )
     if text(service.get("privileged")).lower() == "true":
         yield _power("privileged-container", service.key("privileged"), dev)
     for entry in listed(service.get("cap_add")):
@@ -462,7 +477,7 @@ def _service(path, service):
             parts = _filled(text(entry)).split(":")
             source, place = parts[0], entry
             closed = len(parts) > 2 and "ro" in parts[2].split(",")
-        if place is not None:
+        if place is not None and not (finds and HOST_ALWAYS.fullmatch(_filled(source))):
             yield from _mount(_filled(source), place, closed, image, dev)
     yield from _ports(path, service, image, variables, dev)
     for name, value, place in variables:
@@ -482,8 +497,17 @@ def _service(path, service):
                 entry.text if isinstance(entry, Scalar) else "",
                 entry.at if isinstance(entry, Scalar) else None,
             )
-    if text(service.get("user")).partition(":")[0] in ("root", "0") and not dev:
-        yield Spot("runs-as-root", *_place(service.key("user")), FOUND, "hardening")
+    command = " ".join(
+        text(entry)
+        for name in ("entrypoint", "command")
+        for entry in listed(service.get(name))
+    )
+    helper = OWNERSHIP.search(command)
+    root = text(service.get("user")).partition(":")[0] in ("root", "0")
+    if root and not dev and not helper:
+        # The start script of someone else's image can still change the user.
+        certainty = FOUND if service.get("build") else CHECK
+        yield Spot("runs-as-root", *_place(service.key("user")), certainty, "hardening")
 
 
 def _power(kind, node, dev):
