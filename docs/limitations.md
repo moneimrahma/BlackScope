@@ -32,8 +32,8 @@ This page lists the important limits in one place. Each links to the detail.
 - **It misses weaknesses, and its results can be wrong.** In a
   [test](../README.md#what-was-measured) with 393 planted weaknesses it missed 141. Of the 252
   it reported, only 70 stood under "Fix". It reported only 4 of 16 missing checks of the role
-  and 10 of 28 missing checks of the sign-in. On real projects that no builder had seen, **OPEN:
-  right and wrong in round 6** results under "Fix" were right.
+  and 10 of 28 missing checks of the sign-in. In the last round on real projects that no builder
+  had seen, 21 of 24 results under "Fix" were right, and without settings of containers 3 of 5.
 <!-- end of final figures -->
 - Only what the code shows in one place is called a problem. An input that seems to reach a
   dangerous call is [probably a weakness](check.md#read-the-result), and all else is a question.
@@ -57,6 +57,14 @@ This page lists the important limits in one place. Each links to the detail.
   container that runs as root, even if Terraform or `docker run --user` sets another user, and
   an open port of a database, even if a second Compose file closes it again. Check what the live
   server really uses.
+- An image counts as running as root although its start program gives up those rights, if it does
+  so in a way that the scan does not know, for example in Python.
+- CORS that is open to every site with cookies stands under "Fix" even if the cookies are
+  `SameSite=Strict` and the API signs in by a header. Then other sites gain little from it.
+- A check of certificates that is off only when a command is called with a word such as `test`
+  stands under "Fix" too.
+- `curl -k` in a shell script is not reported. In a Dockerfile it is not reported if `--resolve`
+  or a `Host` header names this computer, although the call goes to another one.
 - A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
   questions and probable weaknesses can be missing, even an injection. The report then says that
   it is incomplete and how many results it did not keep, but not of which kind. Fix what it

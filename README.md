@@ -111,21 +111,25 @@ seen. What it listed under "Fix" was then read at its place:
 
 | Round | Commit | Right under "Fix" | Without container settings |
 | --- | --- | --- | --- |
-| 1 | `159bc52` | 74 of 150, weighted 55 percent | no figure |
-| 2 | `5525060` | 72 of 91, 79 percent | no figure |
-| 3 | `578802b` | 57 of 86, 66 percent | no figure |
-| 4 | `9c0f8be` | 40 of 42, 95 percent | 12 of 14 |
+| 1 | `159bc52` | 74 of 150, weighted 55 percent | 65 of 138 |
+| 2 | `5525060` | 72 of 91, 79 percent | 41 of 57 |
+| 3 | `578802b` | 57 of 86, 66 percent | 31 of 60 |
+| 4 | `9c0f8be` | 40 of 42, 95 percent (39 with a stricter reading of one result) | 12 of 14 |
 | 5 | `9c0f8be` | 38 of 50, 76 percent | 10 of 22 |
-| 6 | **OPEN** | **OPEN** | **OPEN** |
+| 6 | `a1f49c7` | 21 of 24, 88 percent | 3 of 5 |
+
+The goal, set before round 6, was 90 percent. **Round 6 narrowly missed it.** Its 24 results came
+from 16 of 40 projects. So few results say little: the true share may lie anywhere between 71
+and 100 percent. Of 60 questions read in that round, 23 were worth asking.
+
+After round 3, "Fix" was narrowed to what the code shows in one place. Since then, 99 of 116
+results were right, 85 percent. Without container settings it was 25 of 41, so read those results
+with more care. Adding up these three rounds was not planned beforehand.
 
 In round 1, 150 of 384 results were read: 63 were wrong and 13 stayed undecided. The 55 percent
-take into account how often each kind of result came up. In rounds 2 to 5, all were read.
-
-Up to round 3, "Fix" also held results that now stand under "Probably a weakness" or among the
-questions. In rounds 4 and 5, more than half of the results were settings of containers, and all
-of those were right. The last column shows the rest. In round 5, one mistake made 9 of the 12
-wrong results. It was repaired before round 6. The reader was the same AI model that wrote the
-scanner, and no person checked it.
+take into account how often each kind of result came up. In round 5, one mistake made 9 of the
+12 wrong results. It was repaired before round 6. The reader was the same AI model that wrote
+the scanner, and no person checked it.
 
 **Weaknesses, on a set kept apart from the builders.** It has 393 planted weaknesses and 423
 harmless places that look like one. At `9c0f8be`, the check reported 252 of the 393 (64 percent)
