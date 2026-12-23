@@ -1245,6 +1245,116 @@ async def d(name: str):
     names.update({"b": name})
     os.system(names["b"])  # found
 """
+FILLED = r"""import os
+
+from flask import Flask, request
+from flask_caching import Cache
+from werkzeug.datastructures import MultiDict
+
+app = Flask(__name__)
+
+
+@app.get("/a")
+def a():
+    cache = Cache()
+    cache.set("k", request.args["q"], 60)
+    os.system(cache.get("k"))  # found
+
+
+@app.get("/b")
+def b():
+    names = MultiDict()
+    names.add("a", request.args["q"])
+    os.system(names["a"])  # found
+
+
+@app.get("/c")
+def c():
+    names = ["ls"]
+    names.insert(*(0, request.args["q"]))
+    os.system(" ".join(names))  # found
+
+
+@app.get("/d")
+def d():
+    names = {"ls"}
+    names.update(["other"], [request.args["q"]])
+    os.system(" ".join(names))  # found
+
+
+@app.get("/e")
+def e():
+    names = set()
+    names.update(request.args.getlist("a"), request.args.getlist("b"))
+    os.system(" ".join(names))  # found
+
+
+@app.get("/f")
+def f():
+    names = ["ls"]
+    for place in (0, "x"):
+        names.insert(place, request.args["q"])
+    os.system(" ".join(names))  # found
+"""
+NO_TABLE = r"""import os
+
+from fastapi import FastAPI, UploadFile
+from sqlalchemy import text
+
+app = FastAPI()
+
+
+class Line:
+    def __init__(self, raw, schema):
+        self.raw = raw
+        self.schema = schema
+
+    async def update(self, table, row):
+        await self.raw.execute(text(f"UPDATE {self.schema}.rows SET a = :a"), row)  # fine
+
+
+async def change(row, line: Line | None = None):
+    await line.update("rows", row)
+
+
+@app.post("/b")
+async def b(file: UploadFile, raw):
+    line = Line(raw, "own")
+    await change({"name": file.filename}, line)
+    await line.update("rows", {"name": "x"})
+
+
+@app.post("/c")
+async def c(name: str, names: list[str]):
+    parts = ["ls"]
+    parts.insert(0, name)
+    os.system(" ".join(parts))  # found
+
+
+@app.post("/d")
+async def d(name: str):
+    known = {"a": "ls"}
+    known.update([("b", name)], c=name)
+    os.system(known["c"])  # found
+
+
+class Note:
+    def __init__(self, words):
+        self.words = words
+
+
+async def found_line(line: Line | None = None):
+    return line
+
+
+@app.post("/e")
+async def e(words: str, raw):
+    line = Line(raw, "own")
+    note = Note(words)
+    await change(note, line)
+    await change(words, line)
+    await line.update("rows", {})
+"""
 MARKED = r"""from urllib.parse import urlencode
 
 import markupsafe
@@ -1359,6 +1469,65 @@ def i():
 def j():
     known = {"call": helper, "path": request.args["path"]}
     return str(known.get("call"))
+
+
+def drawn(text):
+    stream = BytesIO()
+    stream.write(text.encode())
+    return stream
+
+
+def either(text):
+    if len(text) > 9:
+        return BytesIO(text.encode())
+    return text
+
+
+@app.route("/k")
+def k():
+    return send_file(drawn(request.args["text"]), mimetype="text/plain")  # fine
+
+
+@app.route("/l")
+def l():
+    return send_file(either(request.args["text"]))  # found
+
+
+@app.route("/m")
+def m():
+    stream = BytesIO(request.args["text"].encode())
+
+    def later():
+        return send_file(stream, mimetype="text/plain")  # fine
+
+    return later()
+
+
+@app.route("/n")
+def n():
+    stream = drawn(request.args["text"])
+    return send_file(stream, mimetype="text/plain")  # fine
+
+
+def perhaps(text):
+    if not text:
+        return None
+    return BytesIO(text.encode())
+
+
+@app.route("/o")
+def o():
+    return send_file(perhaps(request.args["text"]))  # fine
+
+
+@app.route("/p")
+def p():
+    return send_file(path_or_file=request.args["q"])  # found
+
+
+@app.route("/q")
+def q():
+    return send_file(path_or_file=BytesIO(request.args["q"].encode()))  # fine
 """
 BUILT_QUERY = r"""from flask import Flask, request
 from builder import Query
@@ -1869,7 +2038,7 @@ class Checks(unittest.TestCase):
         self.check({"app.py": OLD_KEY})
 
     def test_objects_that_took_no_input_over(self):
-        for text in (OWN_ADDRESS, NO_LIST, MARKED):
+        for text in (OWN_ADDRESS, NO_LIST, NO_TABLE, MARKED, FILLED):
             self.check({"app.py": text})
 
     def test_checks_before_a_value_is_decoded(self):
