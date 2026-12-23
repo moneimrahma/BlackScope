@@ -282,6 +282,9 @@ ADVISORY = {
 MALICIOUS = "malicious"
 PACKAGE = re.compile(r"(?:@[a-z0-9._-]{1,60}/)?[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 CHANGES_RIGHTS = "changes-rights"
+OTHERS_ASK = "others-ask"
+MISSING_CHECKS = ("missing-sign-in-check", "missing-owner-check", "missing-role-check")
+LOWER = {HIGH: MEDIUM, MEDIUM: LOW, LOW: LOW}
 
 
 def _starts(api):
@@ -371,6 +374,18 @@ def _examples(entry, name):
 
 def severity(entry):
     """Return (high, medium or low, the reason in one sentence)."""
+    level, reason = _severity(entry)
+    asks = entry["certainty"] == CHECK and entry["class"] in MISSING_CHECKS
+    if not asks or "development-only" in entry["facts"]:
+        return level, reason
+    if OTHERS_ASK in entry["facts"]:
+        return level, "Other routes ask before they touch the same records."
+    return LOWER[
+        level
+    ], "No other route was seen that asks before it touches the same records."
+
+
+def _severity(entry):
     name, facts = advice(entry), entry["facts"]
     text = ADVICE[name]
     level, reason = text.level, text.reason

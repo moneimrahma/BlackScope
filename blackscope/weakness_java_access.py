@@ -563,7 +563,7 @@ def connect(project):
             certainty, question = CHECK, STAFF
         if result.rule == access.SIGN_IN and result.place in opened:
             certainty, question = CHECK, REFUSED
-        elif certainty == access.FOUND and result.steps[0][0] in finder.hidden:
+        elif result.strength and result.steps[0][0] in finder.hidden:
             certainty, question = CHECK, HIDDEN
         elif certainty == access.FOUND and result.rule in MISSING:
             certainty, question = CHECK, ELSEWHERE
@@ -574,6 +574,8 @@ def connect(project):
             facts.append("read-only")
         if result.rule == access.ROLE and result.severity == access.HIGH:
             facts.append("changes-rights")
+        if result.strength == 2 and question == result.question:
+            facts.append("others-ask")
         start = result.steps[0][0] if result.steps else result.place
         yield Weakness(
             result.rule,

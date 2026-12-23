@@ -92,6 +92,8 @@ def routes(world):
         facts = ["needs-sign-in"] if one.rule in (access.OWNER, access.ROLE) else []
         if one.reason.startswith("reads-"):
             facts.append("read-only")
+        if one.strength == 2:
+            facts.append("others-ask")
         cwe = weakness_access.CWE
         yield Weakness(
             one.rule,

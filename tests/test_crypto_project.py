@@ -282,6 +282,55 @@ class Project(Code):
             },
         )
 
+    def test_a_token_signed_with_a_key_of_another_file_stays(self):
+        sign = "new CompactSign(text).setProtectedHeader(%s).sign(key);\n"
+        found = self.found(
+            {
+                "keys.ts": 'import { generateKeyPair } from "jose";\n'
+                "export async function pair() {\n"
+                'return await generateKeyPair("RS256", { modulusLength: 3072 });\n}\n',
+                "sign.ts": 'import { CompactSign } from "jose";\n'
+                "export function answer(text, { key }) {\nreturn "
+                + sign % '{ alg: "RS256" }'
+                + "}\nexport function other(text, key, header) {\nreturn "
+                + sign % "header"
+                + "}\n",
+                "use.ts": 'import { answer, other } from "./sign";\n'
+                'import { pair } from "./keys";\nconst made = await pair();\n'
+                'answer("a", { key: made.privateKey });\n'
+                'other("a", made.privateKey, read());\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.ts", 3): [("RSA", 3072, LONG)],
+                ("sign.ts", 3): [("RSA", None, LONG)],
+                ("sign.ts", 6): [("RSA", None, LONG)],
+            },
+        )
+
+    def test_a_signature_with_a_key_of_another_file_keeps_its_weak_hash(self):
+        found = self.found(
+            {
+                "keys.js": NODE + "export const pair = "
+                'generateKeyPairSync("rsa", { modulusLength: 3072 });\n',
+                "use.js": 'import { createSign, createVerify } from "node:crypto";\n'
+                'import { pair } from "./keys.js";\nexport const mark = (data) =>\n'
+                'createSign("RSA-SHA1").update(data).sign(pair.privateKey);\n'
+                "export const look = (data, given) =>\n"
+                'createVerify("SHA1").update(data).verify(pair.publicKey, given);\n',
+            }
+        )
+        self.assertEqual(
+            found,
+            {
+                ("keys.js", 2): [("RSA", 3072, LONG)],
+                ("use.js", 4): [("RSA", None, SHORT)],
+                ("use.js", 6): [("RSA", None, SHORT)],
+            },
+        )
+
     def test_a_key_that_is_only_handed_out_is_reported_once(self):
         found = self.found(
             {
