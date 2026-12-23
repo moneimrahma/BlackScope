@@ -125,6 +125,9 @@ CODES = re.compile(
     "session|share|short|tracking|unique|verif(?:y|ication)|view)_?)?code|"
     "(?:share|invite|download)_?(?:key|id|hash)|(?:access|view)_?(?:key|hash)|[a-z_]*token|secret"
 )
+# What a message from another service is about, such as "your customer has paid".
+SENT = frozenset(("paid", "refunded", "webhook", "webhooks", "signature"))
+SENT_TO = SENT | {"hook", "hooks", "callback", "callbacks", "notify", "ipn", "postback"}
 PEOPLE = frozenset(("user", "account", "profile", "member", "person", "author"))
 KEYS = frozenset(("token", "key", "secret"))
 KEPT_KINDS = (READ, CREATE, UPDATE, DELETE, FILE, PROGRAM, JOB)
@@ -239,6 +242,7 @@ IMPORTED = re.compile(rb"\bimport\s[^;'\"]*")
 PAGE_FILE = re.compile(r"(?:^|/)(?:page|layout|template|default)\.[jt]sx?$")
 FEW_STEPS = 4000  # nodes to find out what the names around a route stand for
 MAX_ROUTES = 5000
+MAX_SAID = 1000  # letters of a text in which words are looked for
 MAX_DEPTH = 40
 MAX_PARENTS = 3
 COLLECTING = 28  # of these for finding the routes
@@ -1776,6 +1780,19 @@ class App:
             for node in self.every([function])
         )
 
+    def is_message(self, entry):
+        """Whether a name on the way or something in the function speaks of a message."""
+        file = entry.unit.path.rpartition("/")[2].partition(".")[0]
+        if SENT_TO.intersection(words(f"{entry.pattern} {entry.name} {file}")):
+            return True
+        # Another service names the record in its message, a person in the address.
+        handler = None if re.search("[:{<]", entry.pattern) else self.function(entry)
+        for node in self.every([handler[0]] if handler else ()):
+            said = text_of(node) or getattr(node, "name", None)
+            if isinstance(said, str) and SENT.intersection(words(said[:MAX_SAID])):
+                return True
+        return False
+
     def python_call(self, unit, node, names, around):
         name, args = last(node), node.args
         base = node.func.base if isinstance(node.func, Attr) else None
@@ -2610,6 +2627,7 @@ class App:
         facts.verified, facts.ignored = seen.verified, entry.ignored
         facts.distant = entry.distant and not seen.signed
         facts.before = tuple(last(g[0]) for g in guards if isinstance(g, tuple))
+        facts.message = entry.method in ("POST", "ANY") and self.is_message(entry)
         if not (facts.signed or facts.role or facts.secret):
             # Its name says that it checks, but what it does was not understood.
             facts.unsure |= any(SAYS_SO.fullmatch(name) for name in facts.before)
