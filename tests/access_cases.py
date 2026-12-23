@@ -2276,7 +2276,7 @@ export async function PUT(req: Request) {
   await prisma.user.update({ where: { id: user.id }, data: { teamId: Number(invite.teamId) } });
   return Response.json({});
 }
-##### django ninja|S+ S+ S?
+##### django ninja|S+ S+
 === manage.py
 === notes/api.py
 from ninja import NinjaAPI, Router
@@ -3107,4 +3107,71 @@ import { prisma } from "@/lib/prisma";
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, status: { equals: "open" } } }));
 }
+##### py a class in front of the whole app asks who it is|
+=== app/main.py
+from fastapi import FastAPI
+from app.gate import Gate
+from app.routes import router
+def create_app():
+    app = FastAPI()
+    app.add_middleware(Gate, settings=1)
+    app.include_router(router, prefix="/api")
+    return app
+app = create_app()
+=== app/gate.py
+from starlette.responses import JSONResponse
+from starlette.requests import Request
+class Gate:
+    def __init__(self, app, settings):
+        self.app = app
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/api/"):
+            request = Request(scope)
+            token = self.store.find(request.headers.get("authorization"))
+            if token is None or not token.may(right_for(request.method, scope["path"])):
+                await JSONResponse({}, status_code=401)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+=== app/routes.py
+from fastapi import APIRouter
+from app.db import session, Customer
+router = APIRouter()
+@router.get("/customers/{key}")
+def one(key: int):
+    return session.query(Customer).filter(Customer.id == key).first()
+@router.delete("/customers/{key}")
+def gone(key: int):
+    session.query(Customer).filter(Customer.id == key).delete()
+##### py a class in front of the whole app that asks nobody|S?
+=== main.py
+from fastapi import FastAPI
+from starlette.middleware.base import BaseHTTPMiddleware
+from .db import session, Customer
+class Log(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        print(request.url.path, request.headers.get("authorization") is None)
+        return await call_next(request)
+class Size:
+    def __init__(self, app):
+        self.app = app
+    async def __call__(self, scope, receive, send):
+        if int(dict(scope["headers"]).get(b"content-length", 0)) > 1000:
+            await JSONResponse({}, status_code=413)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+app = FastAPI()
+app.add_middleware(Log)
+app.add_middleware(Size)
+app.add_middleware(CORSMiddleware, allow_origins=["*"])
+@app.get("/api/customers/{key}")
+def one(key: int):
+    return session.query(Customer).filter(Customer.id == key).first()
+##### js a public form, and a clean-up that nobody chooses|
+=== server.js
+const app = require("express")();
+const signedIn = (req, res, next) => (req.session.userId ? next() : res.status(401).end());
+app.get("/patients", signedIn, async (req, res) => res.json(await Patient.find({ userId: req.session.userId })));
+// for everybody who wants to become a patient
+app.post("/apply", async (req, res) => res.json(await Patient.create({ name: req.body.name })));
+app.post("/runs", async (req, res) => { await Run.deleteMany({ old: true }); res.end(); });
 """
