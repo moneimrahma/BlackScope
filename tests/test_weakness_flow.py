@@ -268,16 +268,16 @@ class Unsure(unittest.TestCase):
         text += "    os.system('ls ' + request.args['u'])\n"
         with mock.patch.object(weakness_flow.Flow, "elapsed", late):
             entries = found({"app.py": FLASK + text})
-        asked = {e["class"]: e for e in entries}
-        self.assertEqual((len(entries), len(asked)), (2, 2))
+        self.assertEqual([e["class"] for e in entries], ["command-injection"])
         self.assertEqual(
-            {(e["certainty"], e["question"]) for e in entries},
-            {("check", weakness_flow.NO_TIME)},
+            (entries[0]["certainty"], entries[0]["question"]),
+            ("check", weakness_flow.NO_TIME),
         )
-        self.assertIsNone(asked["command-injection"]["note"])
-        note, line = asked["ssrf"]["note"], asked["ssrf"]["line"]
-        self.assertIn("at 49 other places: ", note)
-        self.assertTrue(note.endswith(f'"app.py":{line + 40} and 9 more.'), note)
+        note = entries[0]["note"]
+        self.assertIn(
+            "before 50 other places could be followed to the end: ssrf at", note
+        )
+        self.assertEqual(note.count('"app.py":'), 50)
 
     def test_an_unusual_name_is_only_counted(self):
         """The note is copied into the text for a coding assistant."""

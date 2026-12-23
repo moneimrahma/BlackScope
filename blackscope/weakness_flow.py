@@ -105,7 +105,12 @@ ASKED = {
 }
 LOADS = "unsafe-deserialization"  # all of the value counts, and not a part of a text
 MAX_NAMED = 5  # other places in the note of one question
-MAX_LATE = 40  # the same for places that the time ended for
+MAX_LATE = 100  # the same for places that the time ended for
+# Which of these places the one question about them stands at
+WORST = (
+    "command-injection code-injection unsafe-deserialization sql-injection "
+    "path-traversal ssrf xss open-redirect"
+).split()
 # The scan stops a detector after 60. What was found until then is kept. Reading the
 # units of all files is part of both.
 SECONDS = 54
@@ -591,28 +596,30 @@ class Flow:
     def grouped(found):
         """One question for each stored value, check or library that is not known, one
         for all that only administrators reach and one for all that the time ended for."""
-        kept, same = [], defaultdict(list)
+        kept, same, late = [], defaultdict(list), []
         for one in found:
             key = one.rule, one.subject, one.question
-            if one.question in (ADMIN, NO_TIME):
-                same[one.rule, None, one.question].append(one)
+            if one.question == NO_TIME:
+                late.append(one)
+            elif one.question == ADMIN:
+                same[one.rule, None, ADMIN].append(one)
             else:
                 (same[key] if one.subject else kept).append(one)
         for entries in same.values():
             first = min(entries, key=lambda e: (len(e.steps), e.path, e.line, e.column))
             others = {(e.path, e.line) for e in entries} - {(first.path, first.line)}
             note = "The same value gets into such a call at "
-            if first.question in (UNPROVEN, CHANGED, ADMIN, NO_TIME):
+            if first.question in (UNPROVEN, CHANGED, ADMIN):
                 note = "The same question stands at "
             more = len(others)
             note += "one other place" if more == 1 else f"{more} other places"
             # The note also goes to coding assistants, so an unusual name is only counted.
             named = [f"{name}:{n}" for p, n in sorted(others) if (name := shown(p))]
-            if named := named[: MAX_LATE if first.question == NO_TIME else MAX_NAMED]:
+            if named := named[:MAX_NAMED]:
                 note += f": {', '.join(named)}"
                 note += f" and {more - len(named)} more" if more > len(named) else ""
             kept.append(replace(first, note=f"{note}.") if more else first)
-        return kept
+        return [*kept, *late_ones(late)]
 
     @staticmethod
     def unsure(found):
@@ -2925,6 +2932,33 @@ class Flow:
             if step.path == self.unit[0]:
                 return step.line
         return self.units[self.unit].line
+
+
+def late_ones(found):
+    """One question for all places that the time ended for, which names the others."""
+
+    def order(one):
+        rank = WORST.index(one.rule) if one.rule in WORST else len(WORST)
+        return rank, one.rule, len(one.steps), one.path, one.line, one.column
+
+    if not found:
+        return
+    first, *others = sorted(found, key=order)
+    places = {(e.rule, e.path, e.line) for e in others}
+    places -= {(first.rule, first.path, first.line)}
+    named = defaultdict(list)
+    for rule, path, line in sorted(places, key=lambda e: (e[1] != first.path, e)):
+        if (name := shown(path)) and sum(map(len, named.values())) < MAX_LATE:
+            named[rule].append(f"{name}:{line}")
+    if places:
+        many = "one other place" if len(places) == 1 else f"{len(places)} other places"
+        note = f"The time also ended before {many} could be followed to the end"
+        texts = [f"{rule} at {', '.join(some)}" for rule, some in sorted(named.items())]
+        left = len(places) - sum(map(len, named.values()))
+        texts += [f"{left} more"] if left and named else []
+        note += f": {'; '.join(texts)}" if texts else ""
+        first = replace(first, note=f"{note}.")
+    yield first
 
 
 def unsure(label):
