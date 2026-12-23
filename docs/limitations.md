@@ -61,8 +61,9 @@ This page lists the important limits in one place. Each links to the detail.
   `SameSite=Strict` and the API signs in by a header. Then other sites gain little from it.
 - A check of certificates that is off only when a command is called with a word such as `test`
   stands under "Fix" too.
-- `curl -k` in a shell script is not reported. In a Dockerfile it is not reported if `--resolve`
-  or a `Host` header names this computer, although the call goes to another one.
+- `curl -k` in a shell script is not reported. In a Dockerfile or a GitHub workflow it is not
+  reported if `--resolve` or a `Host` header names this computer, although the call goes to
+  another one.
 - A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
   questions and probable weaknesses can be missing, even an injection. The report then says that
   it is incomplete and how many results it did not keep, but not of which kind. Fix what it
