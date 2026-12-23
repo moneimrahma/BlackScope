@@ -2731,13 +2731,9 @@ def connect(project):
             group = posixpath.dirname(path)
         if seen.text == NEARBY:
             group = path
-<<<<<<< ours
         if seen.name:
             group = seen.name  # The same variable in several Compose files.
-        if group is not None and seen.certainty == CHECK:
-=======
         if group is not None and seen.certainty == CHECK and seen.text != MANY_KEYS:
->>>>>>> theirs
             told[api, group] += 1
             if told[api, group] > (3 if api in ASKED_AGAIN else 1):
                 continue
