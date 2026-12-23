@@ -319,8 +319,10 @@ class Reader:
             if not last and self.tells(item[0]):
                 # Authenticate("ROLE_ADMIN", settings)
                 for arg in args:
-                    asked = tokens(getattr(arg, "value", None) or "")
-                    if isinstance(arg, go.Text) and asked & STRONG and not asked & WEAK:
+                    asked = (
+                        tokens(arg.value or "") if isinstance(arg, go.Text) else set()
+                    )
+                    if asked & STRONG and not asked & WEAK:
                         found.signed = found.role = True
             if not (found.signed or found.role):
                 if not last or CHECKING.match(item[0].name.rpartition(".")[2]):
@@ -1036,7 +1038,7 @@ def for_admins(world):
         passed = [*go_routes.chain(route)[0], *front]
         said = {word for item in passed for word in named(item)}
         for item in passed:
-            for arg in () if isinstance(item, str) else getattr(item, "args", ()):
+            for arg in getattr(item, "args", ()):  # also of what is imported
                 if isinstance(arg, go.Text):
                     said |= tokens(arg.value or "")
         only = bool(said & ADMINS or any(ADMINS & {*words(w)} for w in said))

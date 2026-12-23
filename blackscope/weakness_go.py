@@ -195,7 +195,7 @@ def named_values(node):
         ]
     if isinstance(node, go.Composite):
         return [
-            (getattr(k, "name", "") or getattr(k, "value", "") or "", v)
+            (getattr(k, "name", "") or isinstance(k, go.Text) and k.value or "", v)
             for k, v in node.rows
         ]
     return []

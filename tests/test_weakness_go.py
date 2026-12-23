@@ -1698,6 +1698,7 @@ class Settings(Go):
                 "database/sql"
 
                 "github.com/gin-gonic/gin"
+                "guards.example/guard"
                 "shop.example/app/used"
             )
 
@@ -1732,6 +1733,8 @@ class Settings(Go):
             ("", "used", "found", "found"),
             ("RequireAdmin(), ", "used", "check", "found"),
             ('RequireRole("admin"), ', "used", "check", "found"),
+            ('guard.RequireRole("admin"), ', "used", "check", "found"),
+            ('guard.RequireRole("member"), ', "used", "found", "found"),
             ("", "left", "found", "check"),
         ):
             path = f"{place}/client.go"
@@ -1755,6 +1758,32 @@ class Settings(Go):
                 said = {e["class"]: e["certainty"] for e in result["entries"]}
                 self.assertEqual(said["sql-injection"], first)
                 self.assertEqual(said["unsafe-transport"], second)
+
+    def test_numbers_among_arguments_and_keys(self):
+        text = """
+            package main
+
+            import (
+                "math/rand"
+
+                "github.com/gin-gonic/gin"
+            )
+
+            func Authenticate(role string, level int) gin.HandlerFunc {
+                return func(c *gin.Context) { c.Next() }
+            }
+
+            func show(c *gin.Context) {
+                c.JSON(200, map[int]int{7: rand.Intn(9)})
+            }
+
+            func main() {
+                r := gin.New()
+                r.GET("/items", Authenticate("ROLE_ADMIN", 5), show)
+                r.Run()
+            }
+        """
+        self.assertEqual(scan(OLD | {"main.go": text})["failed"], [])
 
     def test_random_numbers(self):
         files = {
