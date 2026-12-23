@@ -425,6 +425,21 @@ class Tracking(Checked):
         again = json.loads(self.call("findings", "list", key, "--json"))["items"]
         self.assertEqual({i["id"] for i in again}, {i["id"] for i in listed})
 
+    def test_a_record_learns_that_nothing_is_left(self):
+        self.write("a.fictional", "found xss\n")
+        key = self.scan("--track", "new")["tracked_in"]
+        for path in self.code.iterdir():
+            path.unlink()
+        self.write("a.fictional", "")
+        report = self.scan("--track", key)
+        self.assertEqual(report["tracked_in"], key)
+        items = json.loads(self.call("findings", "list", key, "--json"))["items"]
+        self.assertTrue(items)
+        for item in items:
+            shown = json.loads(self.call("findings", "show", key, item["id"], "--json"))
+            self.assertFalse(shown["present_in_latest_import"])
+        self.assertIsNone(self.scan("--track", "new")["tracked_in"])
+
     def test_an_answered_question_is_not_asked_again(self):
         self.write("a.fictional", "check xss\nfound sql-injection\n")
         key = self.scan("--track", "new")["tracked_in"]

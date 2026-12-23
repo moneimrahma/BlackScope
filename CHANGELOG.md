@@ -11,8 +11,13 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   of its own, the most serious first, then questions for a person, then cryptography, then
   what was not read. `--sarif` prints the results for CI, `--track` puts them into a findings
   record, and `--jobs` sets how many processes read files. `blackscope show` prints a saved
-  result again. [On real public projects](README.md#what-was-measured), 30 of 48 reported
-  problems were right.
+  result again.
+- [What it looks for](docs/check.md#what-it-looks-for): input of a visitor that reaches a
+  dangerous place, missing checks of the sign-in, the role and the owner, secrets, private data,
+  and unsafe settings of the app, containers, workflows and databases. It follows input from
+  file to file in Python, JavaScript, TypeScript, Go and Java. [Results on real public
+  projects](README.md#what-was-measured) show how often it is wrong.
+- A fix brief for each recommendation of the check, with an example for common frameworks.
 - `check` compares the versions in [lock files](docs/dependencies.md) with published
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.

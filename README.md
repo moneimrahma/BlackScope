@@ -83,14 +83,17 @@ blackscope check DIRECTORY --confirm-permission
 blackscope check https://github.com/OWNER/REPO --confirm-permission --confirm-download https://github.com/OWNER/REPO
 ```
 
-- **It reads** Python, JavaScript, TypeScript, Go and Java, settings of nginx, Apache,
-  OpenSSL and OpenSSH, certificates, keys and lists of packages.
+- **It reads** Python, JavaScript, TypeScript, Go and Java, containers, workflows, database
+  rules, settings of servers, certificates, keys and lock files. The guide lists
+  [what it looks for](docs/check.md#what-it-looks-for) in each.
 - **It shows** the most serious problems first, each with its place, the way from the input
   to the danger, and the fix. Points that only a person can decide stand apart, and so does
   [everything that was not read](docs/check.md#read-the-result).
 - **It writes** a private report and fix briefs. A [fix brief](docs/crypto-scan.md#use-a-fix-brief)
   is plain text for your developer or coding assistant: which places, what to use instead,
   what else must change and how to test it.
+- **Packages** are compared with public advisories once you have
+  [downloaded those](docs/dependencies.md). Without them, the report says that it did not compare.
 - **From GitHub** it downloads [one state of the files](docs/github.md) into a private
   temporary folder and removes it at the end.
 - **For CI** it prints [SARIF or JSON](docs/check.md#use-it-in-ci).
@@ -102,8 +105,10 @@ your code is safe: no result means that nothing known was seen in the files it r
 
 ### What was measured
 
-**Weaknesses of web applications.** The check at commit `e829613` read eight public projects of
-102 to 7,741 files. One AI reader looked at all 48 problems it reported outside test code:
+<!-- final figures of 0.5: accuracy, time and memory -->
+**Weaknesses of web applications.** An earlier state of 0.5, commit `e829613`, read eight public
+projects of 102 to 7,741 files. One AI reader looked at all 48 problems it reported outside test
+code:
 
 | Reported problems | Right | Wrong | Unclear |
 | --- | ---: | ---: | ---: |
@@ -113,11 +118,13 @@ your code is safe: no result means that nothing known was seen in the files it r
 Many of the right ones are small, such as a database port that is open in a file for
 development. The rules were improved on these same projects, so expect less from your own
 code. How much the check misses was not measured, and nobody judged the 60 questions it asked.
-Read each result at its place before you act on it.
+Many rules changed after this commit, and several kinds of results are questions now. Read each
+result at its place before you act on it.
 
 It took 0.5 seconds for the smallest project and up to two minutes for those with thousands
 of files, [with up to 1.1 GiB of memory](docs/capabilities.md#measured-time-and-memory). In one
 large project, a third of the files was too complex to finish. The report counts them.
+<!-- end of final figures -->
 
 **Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:
@@ -143,10 +150,11 @@ project's own classes, because that is where most uses in real projects were mis
   references people type. It does not verify either.
 - **Nothing is published or deleted for you.** Records stay in `~/.blackscope` as
   plain files only your account can read. They are not encrypted.
-- **Offline unless you say otherwise.** One optional command,
-  [`collect`](docs/https.md), makes a single HTTPS request to one address, and only
-  with a separate permission. [`check`](docs/github.md) uses the network only if you give
-  it a GitHub address and confirm that address. No AI model is included. An experimental option can
+- **Offline unless you say otherwise.** Three things use the network, each after you confirm
+  it: [`collect`](docs/https.md) makes a single HTTPS request to one address with a separate
+  permission, [`check`](docs/github.md) downloads a GitHub repository if you give its address,
+  and [`advisories update`](docs/dependencies.md) downloads public advisories. No AI model is
+  included. An experimental option can
   [ask a local one](docs/prompt-injection-defenses.md#optional-local-selection) to
   choose between fixed explanations.
 
