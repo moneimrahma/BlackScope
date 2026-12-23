@@ -51,7 +51,7 @@ def greedy(path, content):
     held = []
     held.append(held)
     for _ in range(50_000):
-        held.append(bytearray(10_000))
+        held.append(bytearray(b"x") * 10_000)  # Zeros may take no memory yet.
     return Analysis("python")
 
 

@@ -58,13 +58,15 @@ class Code(unittest.TestCase):
     def report(self, *args):
         """The report of a finished check. The code is 1 only if there were files to read
         and not one was read."""
-        code, text = self.run_command(*args, "--confirm-permission", "--json")
-        self.assertIn(code, (0, 1), self.errors)
+        ended, text = self.run_command(*args, "--confirm-permission", "--json")
+        self.assertIn(ended, (0, 1), self.errors)
         report = json.loads(text)
         files, counts = report["summary"]["files"], report["skipped"]["counts"]
-        own = files["found"] - sum(counts.get(n, 0) for n in crypto_walk.ON_PURPOSE)
+        code = {"binary", "generated", "minified", "symbolic-link"}
+        known = crypto_walk.ON_PURPOSE - code
+        own = files["found"] - sum(counts.get(name, 0) for name in known)
         read = files["examined"] + files["partly_examined"]
-        self.assertEqual(code, int(own > 0 and not read), self.errors)
+        self.assertEqual(ended, int(own > 0 and not read), self.errors)
         return report
 
     def scan(self, *args, command=("crypto", "scan")):

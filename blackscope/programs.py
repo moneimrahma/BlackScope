@@ -93,7 +93,7 @@ def _guard(lifeline):
 
 def _limits(file_size, memory):
     limits = [(resource.RLIMIT_FSIZE, file_size)]
-    if not system.MAC:  # It refuses every limit for memory.
+    if not system.MAC:  # It refuses limits for memory, so chunks() looks instead.
         limits.append((resource.RLIMIT_DATA, memory))
 
     def apply():
@@ -177,6 +177,8 @@ def chunks(child, seconds, *, watch=lambda: None, errors=None):
             stopping.check()
             if time.monotonic() > deadline:
                 raise Failed("time")
+            if system.group_memory(child.pid) > MEMORY:
+                raise Failed("space")
             watch()
             # Read before asking, so nothing printed just before the end is missed.
             ended = _exited(child)
@@ -195,6 +197,8 @@ def chunks(child, seconds, *, watch=lambda: None, errors=None):
             stopping.check()
             if time.monotonic() > deadline:
                 raise Failed("time")
+            if system.group_memory(child.pid) > MEMORY:
+                raise Failed("space")
             watch()
             time.sleep(TICK / 4)
 

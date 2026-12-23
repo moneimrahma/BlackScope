@@ -194,8 +194,10 @@ This page lists the important limits in one place. Each links to the detail.
 - `rehearse` and `collect` work only on Linux with x86-64. Everything else also works on Linux
   with ARM and on macOS with Apple silicon. Intel Macs are refused, and WSL is untested.
   [What was tested](install.md#what-was-tested) lists the systems and Python versions.
-- On macOS, git has no memory limit while it copies a repository, because macOS refuses such
-  limits. On Linux it is 4 GiB. The limits for time, output and file size are the same.
+- On macOS, the limit of 4 GiB of memory for git is weaker while it copies a repository. The
+  system refuses such limits, so BlackScope looks several times a second and ends git when it
+  is above. For a moment git can take more. The limits for time, output and file size are the
+  same as on Linux.
 - On macOS, the scan uses at most two processes unless you set `--jobs`, because it does not
   know how much memory is free.
 - On macOS, `explain` cannot connect to a local model. It refuses and sends nothing.

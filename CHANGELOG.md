@@ -18,7 +18,7 @@ commit of each result.
 **Changed**
 
 - `check`, `again` and `crypto scan` exit with 1 if there are files of code or settings but not one
-  could be read. Before, they exited with 0.
+  was read. Before, they exited with 0.
 - `doctor` checks only what the system can do, and names the rest in one sentence.
 - `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
   weakening tests and made-up repairs. Before, it asked to stop after each step.

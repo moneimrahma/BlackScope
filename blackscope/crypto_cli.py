@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from . import console, crypto_store
+from . import console, crypto_store, system
 from .crypto_walk import shown
 from .policy import Denied, encode, now, require
 from .storage import store
@@ -72,7 +72,7 @@ def root(text):
     """The real directory a person named. Links in what they typed are fine."""
     require(text, "Name the directory to read")
     try:
-        path = Path(text).resolve(strict=True)
+        path = system.spelled(Path(text).resolve(strict=True))
     except (OSError, RuntimeError, ValueError):
         raise Denied("The directory is missing or cannot be read") from None
     require(

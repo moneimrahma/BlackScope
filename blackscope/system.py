@@ -15,7 +15,7 @@ PYTHON = (3, 13) if MAC else (3, 12)
 OPEN = "/dev/fd" if MAC else "/proc/self/fd"
 # The certificates that macOS brings along.
 ROOTS = "/etc/ssl/cert.pem"
-USAGE, NUMBERS, FOOTPRINT = 2, 64, 9
+USAGE, NUMBERS, FOOTPRINT, IN_GROUP = 2, 64, 9, 2
 
 
 def name():
@@ -40,14 +40,46 @@ def _library():
     return ctypes, ctypes.CDLL("/usr/lib/libproc.dylib")
 
 
+def _footprint(number):
+    ctypes, library = _library()
+    usage = (ctypes.c_uint64 * NUMBERS)()
+    failed = library.proc_pid_rusage(number, USAGE, ctypes.byref(usage))
+    return 0 if failed else usage[FOOTPRINT]
+
+
+def group_memory(group):
+    """The private memory of all processes of a group on macOS, or 0 if it is not known.
+    Linux limits them itself."""
+    if not MAC:
+        return 0
+    try:
+        ctypes, library = _library()
+        numbers = (ctypes.c_int * 1024)()
+        size = library.proc_listpids(IN_GROUP, group, numbers, ctypes.sizeof(numbers))
+        found = numbers[: max(0, size) // ctypes.sizeof(ctypes.c_int)]
+        return sum(_footprint(number) for number in found if number)
+    except Exception:
+        return 0
+
+
+def spelled(path):
+    """The path with the names as the disk has them. macOS also finds a folder by a name
+    in other letters, and then one project would have two names."""
+    if not MAC:
+        return path
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        name = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
+    finally:
+        os.close(fd)
+    return type(path)(os.fsdecode(name.partition(b"\0")[0]))
+
+
 def memory():
     """The private memory of this process in bytes, or 0 if it is not known."""
     try:
         if MAC:
-            ctypes, library = _library()
-            usage = (ctypes.c_uint64 * NUMBERS)()
-            failed = library.proc_pid_rusage(os.getpid(), USAGE, ctypes.byref(usage))
-            return 0 if failed else usage[FOOTPRINT]
+            return _footprint(os.getpid())
         with open("/proc/self/statm", "rb") as stream:
             return int(stream.read().split()[5]) * resource.getpagesize()
     except Exception:

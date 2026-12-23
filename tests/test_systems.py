@@ -4,12 +4,21 @@ import errno
 import fcntl
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from blackscope import dependency_data, policy, repository, storage, system, workflow
+from blackscope import (
+    dependency_data,
+    policy,
+    programs,
+    repository,
+    storage,
+    system,
+    workflow,
+)
 from tests import test_check_again, test_repository
 
 CODE = "import hashlib\nhashlib.md5(b'fictional')\n"
@@ -82,6 +91,30 @@ class Offers(unittest.TestCase):
                 self.assertEqual(context.verify_mode.name, "CERT_REQUIRED")
 
 
+class Groups(unittest.TestCase):
+    def test_a_program_that_takes_too_much_memory_is_ended(self):
+        grow = (
+            "import os, time\n"
+            "if not os.fork(): held = bytearray(b'x') * (300 << 20)\n"
+            "time.sleep(20)"
+        )
+        command = [sys.executable, "-I", "-c", grow]
+        options = {"env": {}, "cwd": "/", "file_size": 1, "seconds": 20, "output": 9}
+        with patch.object(programs, "MEMORY", 200 << 20):
+            if system.MAC:
+                with self.assertRaises(programs.Failed) as caught:
+                    programs.run(command, **options)
+                self.assertEqual(caught.exception.kind, "space")
+        with (
+            patch.object(system, "group_memory", return_value=programs.MEMORY + 1),
+            self.assertRaises(programs.Failed) as caught,
+        ):
+            programs.run(command, **options)
+        self.assertEqual(caught.exception.kind, "space")
+        if system.MAC:
+            self.assertGreater(system.group_memory(os.getpgrp()), 1 << 20)
+
+
 class Refused(test_check_again.Loop):
     def test_rehearse_and_collect_use_nothing_up_elsewhere(self):
         grant = workflow.demo(policy.now()) | {
@@ -121,6 +154,23 @@ class Nothing(test_check_again.Loop):
         self.write("other.py", CODE)
         self.call("check", self.code, "--confirm-permission")
 
+    def test_code_that_was_left_out_on_purpose_is_not_no_code(self):
+        (self.code / "app.py").unlink(missing_ok=True)
+        elsewhere = self.home / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "app.py").write_text(CODE)
+        link = self.code / "src"
+        link.symlink_to(elsewhere)
+        self.call("check", self.code, "--confirm-permission", code=1)
+        said = self.call("check", self.code, "--confirm-permission", code=1)
+        self.assertIn("No file of code or settings was read. Left out:", said)
+        self.assertIn("link", said)
+        link.unlink()
+        for name, content in (("a.py", b"x = 1\0\n"), ("b.js", b"a;" * 5000)):
+            path = self.write(name, content)
+            self.call("check", self.code, "--confirm-permission", code=1)
+            path.unlink()
+
     def test_a_folder_without_code_is_none(self):
         (self.code / "app.py").unlink(missing_ok=True)
         for name in ("logo.png", "node_modules/a/index.js"):
@@ -142,6 +192,8 @@ class Paths(test_check_again.Loop):
                 self.assertIn("1 outdated", said)
                 said = self.call("again", path, "--confirm-permission")
                 self.assertIn("1  still there", said)
+            if system.MAC:  # The disk finds the folder by this name too.
+                self.call("check", Path(folder) / "SHOP", "--confirm-permission")
             self.addCleanup(os.chdir, os.getcwd())
             os.chdir(link)
             self.assertIn("hashlib", self.call("paste"))
@@ -149,6 +201,29 @@ class Paths(test_check_again.Loop):
 
 
 class Names(test_repository.Served):
+    def test_a_second_name_of_a_folder_hides_no_code(self):
+        """On macOS, both names below are one folder. The scan leaves out the first."""
+        code = self.blob(CODE.encode())
+        names = (b"node_modules", "node_module\u017f".encode())
+        folders = [
+            ("40000", n, self.tree(("100644", b"%d.py" % len(n), code))) for n in names
+        ]
+        self.commit(self.tree(*folders, ("100644", b"z.py", code)))
+        result = self.fetch()
+        counts = {"unusable-name": 1} if system.MAC else {}
+        self.assertEqual(result["left_out"]["counts"], counts)
+        shutil.rmtree(self.workspace / "repository")
+        real = os.lstat
+
+        def one(path, *args, **options):
+            """What a disk says for which the two names are one."""
+            if os.path.basename(os.fsencode(path)) == names[1]:
+                path = os.path.join(os.path.dirname(os.fsencode(path)), names[0])
+            return real(path, *args, **options)
+
+        with patch.object(repository.os, "lstat", one):
+            self.assertEqual(self.fetch()["left_out"]["counts"], {"unusable-name": 1})
+
     def test_a_name_that_the_disk_refuses_is_left_out(self):
         text = self.blob(b"text\n")
         long = self.tree(("100644", b"n" * 250, text))
