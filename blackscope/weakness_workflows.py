@@ -607,8 +607,8 @@ class Workflow:
             for scalar in self.commands(step, action):
                 self.injected(scalar, job, guard, here, rights, inside, outputs)
             if isinstance(run, Scalar):
-                for offset, kind in shell(run.text):
-                    self.add(kind, run, Risk(FOUND, "wrong-answer"), offset)
+                for offset, kind, certainty in shell(run.text):
+                    self.add(kind, run, Risk(certainty, "wrong-answer"), offset)
             if action.startswith("./"):
                 self.called(
                     text(uses),

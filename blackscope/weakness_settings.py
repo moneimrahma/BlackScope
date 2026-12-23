@@ -4,7 +4,9 @@ This module decides what a file is and says what each kind of result means. The 
 stand in the modules named after what they read.
 """
 
+import posixpath
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date
 
@@ -30,6 +32,10 @@ YAML = (".yml", ".yaml")
 CHART = re.compile(r"(?m)^[ \t]*\{\{|:[ \t]*\{\{")
 KEYS = re.compile(rb"(?m)^[\"']?(?:services|apiVersion)[\"']?[ \t]*:")
 # A user that Kubernetes, Helm or Amazon ECS gives to a container.
+DEPLOYED = re.compile(r"\"rules\"\s*:\s*\"([^\"\n]{1,300})\"")
+SECURES = re.compile(
+    rb"(?i)\b(?:enable|force)\s+row\s+level\s+security\b|\benableRLS\b"
+)
 POD_USER = re.compile(
     rb"(?m)^[ \t]*(?:-[ \t]+)?(?:runAsUser:[ \t]*[\"']?[1-9]|runAsNonRoot:[ \t]*[\"']?true)"
 )
@@ -55,6 +61,8 @@ class Facts:
     user: bool = False  # a host that starts no container as root
     pods: bool = False  # starts some container as a user that is not root
     users: set = field(default_factory=set)  # the same for the images of Dockerfiles
+    rules: set = field(default_factory=set)  # the rules that firebase.json deploys
+    secures: bool = False  # code that switches row level security on
     drops: str | None = None  # whether a start script changes the user
     library: str | None = None  # if the file decides it and not the kind
 
@@ -101,6 +109,7 @@ def read(file):
             headers.server(facts.frame, file.content, file.language)
         if file.language:
             facts.sandbox = headers.sandbox_off(path, file.content)
+            facts.secures = not file.test and bool(SECURES.search(file.content))
     whole = _read(facts, file, path, name)
     if not whole:
         facts.problem = BROKEN
@@ -111,6 +120,8 @@ def read(file):
         or facts.pods
         or facts.users
         or facts.drops
+        or facts.rules
+        or facts.secures
         or facts.spots
         or facts.problem
         or facts.workflow
@@ -190,6 +201,12 @@ def _read(facts, file, path, name):
     elif name in headers.HOSTS:
         reader = headers.host_json if name.endswith(".json") else headers.host_lines
         facts.spots, whole = reader(_text(file))
+        if name == "firebase.json":
+            folder = path.rpartition("/")[0]
+            facts.rules = {
+                posixpath.normpath(f"./{folder}/{found}")
+                for found in DEPLOYED.findall(_text(file))
+            }
         return whole
     elif name == "fly.toml" or name.startswith("fly.") and name.endswith(".toml"):
         facts.spots, _ = platforms.fly(_text(file))
@@ -291,16 +308,13 @@ def _database(facts, project):
             schemas[folder] = found.schemas
         if found.script is None:
             continue
-        if folder is None:
-            # Files beside each other belong together if one of them knows Supabase.
-            folder = "beside " + path.rpartition("/")[0]
-        groups.setdefault(folder, {})[path] = found
-    unread = {
-        database.group(path) or "beside " + path.rpartition("/")[0]
-        for path in project.unread
-        if path.endswith(".sql")
-    }
-    told, budget = set(), database.Budget()
+        # Files beside each other belong together if one of them knows Supabase.
+        groups.setdefault(database.home(path), {})[path] = found
+    unread = any(map(database.wanted, project.unread))
+    secured = any(found.secures for found in facts.values())
+    changes = {p: database.touched(f.script) for p, f in facts.items() if f.script}
+    everywhere = Counter(word for words in changes.values() for word in words)
+    told, tables, budget = set(), [], database.Budget()
     # The Supabase folders come first. A copy of their statements elsewhere adds nothing.
     for folder in sorted(groups, key=lambda name: (name.startswith("beside "), name)):
         files = groups[folder]
@@ -313,14 +327,28 @@ def _database(facts, project):
             for path in files:
                 project.partial(path, COMPLEX)
             continue
-        whole = folder not in unread and not any(f.problem for f in files.values())
+        beside = folder.startswith("beside ")
+        # Outside a Supabase folder it is not known which database the files are for.
+        whole = not (beside or unread or secured)
+        whole = whole and not any(found.problem for found in files.values())
+        here = Counter(w for p in database.ordered(scripts) for w in changes[p])
         for path, spot, subject in judged:
-            if not whole:
+            # Another file, such as a script that is run by hand, can change it.
+            names = database.ANY, (subject or "").rpartition(".")[2].lower()
+            if not whole or any(everywhere[n] > here[n] for n in names if n):
                 spot.certainty = CHECK
             if folder.startswith("beside ") and (spot.kind, subject) in told:
                 continue
             told.add((spot.kind, subject))
-            yield path, spot, subject
+            if beside and spot.kind == "table-without-rules":
+                tables.append((path, spot, subject))
+            else:
+                yield path, spot, subject
+    if tables:
+        # One answer holds for all tables of a database.
+        (path, spot, subject), *others = tables
+        spot.steps = [(p, s.line, s.column, "also-here") for p, s, _ in others]
+        yield path, spot, subject
 
 
 # Weak results that projects often repeat in many files. They are told once.
@@ -334,6 +362,9 @@ ASKED_ONCE = (
     "action-from-a-branch",
     "action-from-a-branch-with-secrets",
 )
+# Another file decides: the app reads the variable, or sends visitors to https itself.
+ELSEWHERE = ("debug-variable", "https-not-forced")
+FIREBASE = ("firestore", "firebase-storage", "firebase-database")
 # Questions with this reason are rarely worth asking.
 QUIET = ("development-file",)
 
@@ -376,10 +407,13 @@ def connect(project):
     workflows.connect(flows)
     _root(facts)
     told = _same_secrets(facts)
+    deployed = set().union(*(found.rules for found in facts.values()))
     first = {}
     for path, found in facts.items():
         for spot in found.spots:
-            if found.problem:
+            if found.problem or spot.kind in ELSEWHERE:
+                spot.certainty = CHECK
+            if found.library in FIREBASE and path not in deployed:
                 spot.certainty = CHECK
             if spot.reason in QUIET or id(spot) in told:
                 continue
