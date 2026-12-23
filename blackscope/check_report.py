@@ -345,6 +345,7 @@ def coverage(report):
         named = [REASON_TEXT[name] for name in sorted(MAYBE_CODE) if counts.get(name)]
         if named:
             text = f"No file of code or settings was read. Left out: {', '.join(named)}"
+            left -= sum(counts.get(name, 0) for name in MAYBE_CODE)
     elif files["examined"] == own:
         every = "the only file" if own == 1 else f"all {own} files"
         text = f"Examined {every} of code and settings"

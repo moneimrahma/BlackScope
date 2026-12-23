@@ -8,6 +8,7 @@ import resource
 import sys
 
 MAC = sys.platform == "darwin"
+UNSUPPORTED = (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOTTY)
 SUPPORTED = (("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"))
 # Before 3.13, Python cannot wait for a program on macOS without collecting it.
 PYTHON = (3, 13) if MAC else (3, 12)
@@ -67,7 +68,7 @@ def spelled(path):
     in other letters, and then one project would have two names."""
     if not MAC:
         return path
-    fd = os.open(path, os.O_RDONLY)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK)
     try:
         name = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))
     finally:
@@ -95,5 +96,5 @@ def flush(fd):
             fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
         except OSError as error:
             # Not every disk can do it. Any other answer means that it was not saved.
-            if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY):
+            if error.errno not in UNSUPPORTED:
                 raise

@@ -72,13 +72,14 @@ def root(text):
     """The real directory a person named. Links in what they typed are fine."""
     require(text, "Name the directory to read")
     try:
-        path = system.spelled(Path(text).resolve(strict=True))
+        path = Path(text).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
         raise Denied("The directory is missing or cannot be read") from None
     require(
         path.is_dir() and os.access(path, os.R_OK | os.X_OK),
         "That is not a directory you can read",
     )
+    path = system.spelled(path)
     private = private_store()
     require(
         private is None

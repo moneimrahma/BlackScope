@@ -165,6 +165,7 @@ class Nothing(test_check_again.Loop):
         said = self.call("check", self.code, "--confirm-permission", code=1)
         self.assertIn("No file of code or settings was read. Left out:", said)
         self.assertIn("link", said)
+        self.assertNotIn("other file", said)
         link.unlink()
         for name, content in (("a.py", b"x = 1\0\n"), ("b.js", b"a;" * 5000)):
             path = self.write(name, content)
@@ -179,6 +180,16 @@ class Nothing(test_check_again.Loop):
 
 
 class Paths(test_check_again.Loop):
+    def test_a_pipe_is_refused_at_once(self):
+        pipe = self.home / "pipe"
+        os.mkfifo(pipe)
+        with (
+            patch.object(system, "MAC", True),
+            patch.object(fcntl, "F_GETPATH", 50, create=True),
+        ):
+            self.call("check", pipe, "--confirm-permission", code=2)
+        self.assertIn("not a directory", self.errors)
+
     def test_a_project_may_be_named_through_a_link(self):
         """On macOS, /tmp is a link."""
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:  # noqa: S108
