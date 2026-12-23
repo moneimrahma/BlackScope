@@ -154,9 +154,11 @@ PROXY = re.compile(
 TRUSTS_ALL = re.compile(rb"trust ?proxy['\"]?\s*[,:]\s*true")
 SIGNS_IN = re.compile(
     rb"next-auth|@auth/|passport|@clerk|better-auth|lucia|iron-session|flask_login|flask_jwt|"
-    rb"login_required|django\.contrib\.auth|OAuth2PasswordBearer|auth\.getUser|jsonwebtoken|"
-    rb"jose|import jwt|bcrypt|argon2|express-session|@nestjs/passport|firebase-admin/auth"
+    rb"login_required|django\.contrib\.auth|OAuth2PasswordBearer|auth\.getUser|"
+    rb"express-session|@nestjs/passport|firebase-admin/auth"
 )
+# These also serve programs that have no accounts, for example to call another server.
+MAY_SIGN_IN = re.compile(rb"jsonwebtoken|jose|import jwt|bcrypt|argon2")
 PRISMA = re.compile(rb"(?ms)^model[ \t]+(\w+)[ \t]*\{(.{0,20000}?)^\}")
 TABLE = re.compile(
     rb"(?is)create\s+table\s+(?:if\s+not\s+exists\s+)?(?:[\"`]?\w+[\"`]?\.)?[\"`]?(\w+)[\"`]?\s*\((.{0,4000}?)\)\s{0,100};"
@@ -262,6 +264,7 @@ class Source:
     signs_in: bool = False
     owned: tuple = ()
     fields: tuple = ()
+    may_sign_in: bool = False
 
 
 @dataclass(slots=True, eq=False)
@@ -317,6 +320,7 @@ def pack(content):
         bool(SIGNS_IN.search(content)),
         owners([*listed, *MADE.findall(content)]),
         tuple(objects(content)),
+        bool(MAY_SIGN_IN.search(content)),
     )
 
 
@@ -2839,6 +2843,8 @@ class App:
             source.signs_in for source in self.sources.values()
         )
         signs_in = signs_in or any(f.signed or f.role or f.unsure for f in found)
+        if any(source.may_sign_in for source in self.sources.values()):
+            signs_in |= any(f.secret or f.ignored or f.tokens for f in found)
         owned = self.flow.owned - self.others
         return judge(found, owned, signs_in, self.partly, self.others)
 

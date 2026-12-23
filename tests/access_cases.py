@@ -3174,4 +3174,21 @@ app.get("/patients", signedIn, async (req, res) => res.json(await Patient.find({
 // for everybody who wants to become a patient
 app.post("/apply", async (req, res) => res.json(await Patient.create({ name: req.body.name })));
 app.post("/runs", async (req, res) => { await Run.deleteMany({ old: true }); res.end(); });
+##### js a token for another server is no account|S?
+=== a.js
+const app = require("express")();
+const jwt = require("jsonwebtoken");
+const mine = jwt.sign({ iss: "me" }, process.env.KEY);
+app.delete("/orders/:id", async (req, res) => { await Order.deleteOne({ _id: req.params.id }); res.end(); });
+app.get("/patients", async (req, res) => res.json(await Patient.find()));
+=== b.js
+const app = require("express")();
+app.delete("/invoices/:id", async (req, res) => { await Invoice.deleteOne({ _id: req.params.id }); res.end(); });
+##### js a password is checked, and no other route asks|S? S?
+=== a.js
+const app = require("express")();
+const bcrypt = require("bcrypt");
+app.post("/login", async (req, res) => { const u = await User.findOne({ name: req.body.name }); if (!(await bcrypt.compare(req.body.password, u.hash))) return res.status(401).end(); res.json({ ok: true }); });
+app.delete("/orders/:id", async (req, res) => { await Order.deleteOne({ _id: req.params.id }); res.end(); });
+app.delete("/invoices/:id", async (req, res) => { await Invoice.deleteOne({ _id: req.params.id }); res.end(); });
 """
