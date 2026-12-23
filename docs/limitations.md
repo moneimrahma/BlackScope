@@ -58,6 +58,12 @@ This page lists the important limits in one place. Each links to the detail.
 - A session cookie without `Secure` is also reported in a file that only starts the app for
   developers, such as `run_dev.py`. That result is wrong if the file never runs on a server that
   others reach.
+- `DEBUG = True` of Django stands under "Fix" even if another settings file of the same program
+  sets it to `False`. If the live server uses that other file, the result is wrong.
+- A report keeps at most 10,000 results, those under "Fix" first. In a project with more,
+  questions and probable weaknesses can be missing, even an injection. The report then says that
+  it is incomplete and how many results it did not keep, but not of which kind. Fix what it
+  lists and check again.
 - Input that is stored first and used by a later request is not followed.
 - In Java and Go code, debug mode, private data, fields that a visitor must not set and
   uploads without limits are not looked for.
