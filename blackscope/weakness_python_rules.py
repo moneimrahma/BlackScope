@@ -10,6 +10,7 @@ from .weakness_python_calls import (
     HTTP,
     SINKS,
     page,
+    weighs,
 )
 from .weakness_python_files import ALL, FETCHED, LISTED, STORES, TOOL
 from .weakness_python_objects import OBJECTS, apart, excused, member, settles, starts
@@ -313,6 +314,7 @@ RULES = Rules(
     starts=starts,
     member=member,
     excused=excused,
+    weighs=weighs,
     apart=apart,
     settles=settles,
     builders=BUILDERS,

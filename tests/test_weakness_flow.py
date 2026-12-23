@@ -15,6 +15,8 @@ from blackscope import (
 )
 from blackscope.crypto_flow import Assign, Const, Function, Group, Name, Return
 from blackscope.weakness_code import Aimed, Code, Results
+from blackscope.weakness_python_calls import ANY_ADDRESS
+from blackscope.weakness_python_rules import RULES
 
 
 def found(files):
@@ -190,6 +192,25 @@ class Unsure(unittest.TestCase):
         entries = found({"app.py": text, **files})
         return [(entry["certainty"], bool(entry["question"])) for entry in entries]
 
+    def test_the_address_of_a_request_is_always_a_question(self):
+        text = (
+            "@app.route('/x')\ndef x():\n    u = request.args['u']\n    os.system(u)\n"
+        )
+        text += (
+            "    requests.get(u)\n    fetch(u)\ndef fetch(u):\n    requests.post(u)\n"
+        )
+        entries = found({"app.py": FLASK + text})
+        self.assertEqual(
+            [(e["class"], e["line"], e["certainty"]) for e in entries],
+            [
+                ("command-injection", 7, "found"),
+                ("ssrf", 8, "check"),
+                ("ssrf", 11, "check"),
+            ],
+        )
+        self.assertEqual(entries[1]["question"], ANY_ADDRESS)
+
+    @mock.patch.object(RULES, "weighs", None)
     def test_a_check_that_is_not_understood(self):
         sure, asked = [("found", False)], [("check", True)]
         get = "requests.get(u)"

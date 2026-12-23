@@ -183,7 +183,7 @@ class Rules:
     # input. Questions about the same input are then asked once.
     asks: object = None
     # weighs(linked, steps): the same for a result that is certain so far, asked at the
-    # end. linked: what weakness_code.LINK made of the files.
+    # end. linked: what weakness_code.LINK made of the files, None without one.
     weighs: object = None
     # member(flow, unit, kind, path): entries for what an object of a class (path, name)
     # of the project has from the library that the class is based on. None if it is
