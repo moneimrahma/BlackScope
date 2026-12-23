@@ -3105,6 +3105,58 @@ class Certain(Case):
                 )
                 self.found(base, "routes/users.js", text, (EXPOSED, "found", 5))
 
+    def test_django_names_what_it_loads_as_texts(self):
+        settings = """
+            ROOT_URLCONF = "shop.urls"
+            INSTALLED_APPS = ["people"]
+            """
+        urls = """
+            from django.urls import path
+            from people import views
+            urlpatterns = [path("show/<int:key>", views.show)]
+            """
+        base = {
+            "manage.py": """
+                import os
+                os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shop.settings")
+                """,
+            "people/models.py": """
+                from django.db import models
+                class User(models.Model):
+                    email = models.CharField(max_length=200)
+                    password = models.CharField(max_length=200)
+                """,
+        }
+        view = """
+            from django.http import JsonResponse
+            from .models import User
+            def show(request, key):
+                user = User.objects.get(id=key)
+                return JsonResponse({"id": user.id, "hash": user.password})
+            """
+        signal = """
+            from .models import User
+            def welcome(key):
+                user = User.objects.get(id=key)
+                print(user.password)
+            """
+        for more in (
+            {"shop/settings.py": settings, "shop/urls.py": urls},
+            {"shop/urls.py": urls},  # The settings are often kept out of Git.
+        ):
+            with self.subTest(sorted(more)):
+                self.found(
+                    {**base, **more}, "people/views.py", view, (EXPOSED, "found", 5)
+                )
+        both = {**base, "shop/settings.py": settings, "shop/urls.py": urls}
+        self.found(both, "people/signals.py", signal, (EXPOSED, "found", 4))
+        self.found(
+            both,
+            "examples/views.py",
+            view.replace(".models", "people.models"),
+            (EXPOSED, "check", 5),
+        )
+
     def test_folder_of_examples_is_a_question(self):
         app = self.APP.replace("./routes", "./examples")
         self.found(
