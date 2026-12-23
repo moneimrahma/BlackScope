@@ -4,13 +4,13 @@
 cryptography that is outdated today or that a large quantum computer would break, and
 recommends changes in order. It is offline, changes nothing and never runs the code.
 
-It looks for **cryptography only**. For other weaknesses, use [`check`](check.md).
+It looks for **cryptography only**. You normally run it as one part of [`check`](check.md), with
+`blackscope check DIRECTORY --confirm-permission`.
 
 **It misses many uses in real projects**, as it did when it was tried on
-[some of them](../README.md#what-was-measured). It follows names and values inside one file
-only, and it only knows libraries that it has a rule for. If your project has, for example, its own class for encryption, look at that
-class and at the places that use it yourself. A short or empty result does not mean that
-there is little to change.
+[some of them](measurements.md#cryptography). It follows names and values inside one file
+only, and it only knows libraries that it has a rule for. If your
+project has its own class for encryption, look at that class and the places that use it yourself. A short or empty result does not mean that there is little to change.
 
 It has rules for these files:
 
@@ -31,13 +31,11 @@ blackscope crypto scan DIRECTORY --confirm-permission
 blackscope crypto show ID
 ```
 
-`--confirm-permission` is your statement that you own the code or may review it. Without
-it the scan is refused. The scan prints a short summary that starts with the record ID,
-which is `ID` in all commands here. `show` prints it again.
+`--confirm-permission` is your statement that you own the code or may review it. The summary starts with the
+record ID, which is `ID` in all commands here. `show` prints it again.
 
-`blackscope check DIRECTORY --confirm-permission` makes the same scan as one part of a
-[wider check](check.md). Its files are called `check-report` and `check-findings`, and what this page says about results,
-recommendations and fix briefs holds for the part about cryptography there.
+From `check`, the files are called `check-report` and `check-findings`. What this page says about results,
+recommendations and fix briefs holds there too.
 
 These private files are in `~/.blackscope/ID/`:
 
@@ -52,7 +50,7 @@ These private files are in `~/.blackscope/ID/`:
 The files name paths and lines, so treat them as private. The record is due for deletion
 after 30 days, or at the time you give with `--delete-by TIME`. Nothing is deleted by
 itself. `retention` and `delete` work
-[as for every other record](assessment-workflow.md#private-retention).
+[as for every other record](reviews.md#private-retention).
 
 ## Read a result
 
@@ -73,12 +71,10 @@ report. They are not findings and need no replacement because of quantum compute
 example that a classical group may be a fallback for older clients beside a hybrid.
 Results in test code have `test_code` set to true.
 
-One `note` needs a person: "This is a possible value. The file does not show which object is
-used, so it may belong to another object of the same class." For example, a Python file makes
-two objects of its class `Key`, one with 1024 bits and one with 4096. The function
-`make(key: Key)` creates the real key from the object it gets, but only another file calls
-it. BlackScope cannot tell which object arrives there, so it reports the weak one. This can
-be a false alarm. Look up which one is used there before you change anything.
+One `note` needs a person: "This is a possible value. The file does not show which object is used, so it may
+belong to another object of the same class." A file can make one key object with 1024 bits and one with 4096, while
+only another file decides which one is used. BlackScope then reports the weak one. This can be a false alarm, so
+look it up before you change anything.
 
 The number of `findings` counts the first two classes only. `hints` are never findings.
 They point to places worth a look where no algorithm or no use is visible: a listed
@@ -130,6 +126,8 @@ the assistant to ask you before it changes a protocol, stored data, keys or a de
 - Run your own tests after every step, and only then scan again. A result that is gone does
   not prove that the program still works. A change that breaks it can remove the result too.
 - Read what the assistant proposes before you accept it. BlackScope does not check it.
+- Only five briefs about cryptography were tried, on a fictional shop, and corrected afterwards. No founder has
+  tried them.
 - File names come from the scanned code, and somebody could write an instruction into a
   name. A brief marks names as data and leaves out unusual or very long ones. You find
   those by their ID in `crypto-report.json`. This lowers the risk. It cannot remove it.

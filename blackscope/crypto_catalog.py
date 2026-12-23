@@ -25,7 +25,6 @@ NEWER_TOO = (
 )
 UNMARKED = "The author may not mean this for security. The code does not say so."
 WEAK_MAC = "HMAC with this hash is not a finding. New designs use SHA-2."
-NOT_SECURITY = "The code marks this use as not for security."
 
 # name: (classes, purpose if the algorithm has only one)
 ALGORITHMS = {

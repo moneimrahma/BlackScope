@@ -91,7 +91,6 @@ EXPORTED = ("GET", "POST", "PUT", "PATCH", "DELETE")
 HOOKS = frozenset(("onRequest", "preHandler", "preValidation", "preParsing"))
 APP_FILE = re.compile(r"((?:.*/)?)app/((?:.*/)?)(route|page|layout)\.[cm]?[jt]sx?")
 PAGES_FILE = re.compile(r"((?:.*/)?)pages/(.*)\.[cm]?[jt]sx?")
-FRONT_FILE = re.compile(r"((?:.*/)?)(?:middleware|proxy)\.[cm]?[jt]s")
 HARMLESS = re.compile(
     r"(?i).*(?:async|catch|error|wrap|log|cors|sentry|rate|limit|valid|trace|metric|cache|"
     r"handler|action|helmet|json|urlencoded|static|compress|parser|schema|body|query|upload|"
@@ -244,7 +243,6 @@ FEW_STEPS = 4000  # nodes to find out what the names around a route stand for
 MAX_ROUTES = 5000
 MAX_SAID = 1000  # letters of a text in which words are looked for
 MAX_DEPTH = 40
-MAX_PARENTS = 3
 COLLECTING = 28  # of these for finding the routes
 SHARE = 20  # of these until calls are followed less deep
 SECONDS = 45  # of CPU time for the routes of one project

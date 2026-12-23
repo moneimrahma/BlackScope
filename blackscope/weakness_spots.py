@@ -58,16 +58,6 @@ def mark_of(value):
     return hashlib.blake2b(value.encode("utf-8", "replace"), digest_size=3).digest()
 
 
-@dataclass(slots=True)
-class Reading:
-    """What one file showed. facts are only for the rules that look at several files."""
-
-    language: str
-    spots: list = field(default_factory=list)
-    problem: str | None = None
-    facts: object = None
-
-
 def secret_name(name):
     if len(name) > 200:
         return False

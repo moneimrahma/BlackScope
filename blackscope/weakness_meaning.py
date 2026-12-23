@@ -103,7 +103,6 @@ MERGES = frozenset(
     "Object.assign _.extend _.merge _.assign _.defaults lodash.merge lodash.extend "
     "lodash.assign extend merge".split()
 )
-STRIPE = re.compile(r"(?i)stripe")
 SQL_READ = re.compile(
     r"(?is)\s*select\s+(?P<columns>.{1,1000}?)\s+from\s+[\"\x60]?(?:\w+[\"\x60]?\.[\"\x60]?)?(?P<table>\w+)"
 )

@@ -9,7 +9,7 @@ body:
         findings, company names, hosts, credentials or personal details. Use the
         built-in demo or fictional `.example` data.
         Security flaws in BlackScope go through the [private route](https://github.com/moneimrahma/BlackScope/security/policy), not here.
-        Scanning, crawling, exploitation and automatic publication are out of scope.
+        Scanning or crawling running services, exploitation and automatic publication are out of scope.
   - type: textarea
     id: problem
     attributes:

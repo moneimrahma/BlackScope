@@ -120,7 +120,6 @@ SHOPS = re.compile(
     r"(?:.* )?(?:orders?|checkouts?|purchases?|bookings?|reservations?|payments?|carts?|sales?"
     r"|enrollments?|tickets?|rentals?)(?: (?:items?|lines?|products?|details?|entry|entries))?"
 )
-HOLDS_VALUE = re.compile(r"\b(?:wallets?|credits?|subscriptions?|quotas?|licenses?)\b")
 TOKEN_HASH = re.compile(
     r"(?:.* )?(?:token|key) hash(?:ed)?|hashed (?:.* )?(?:token|key)"
 )

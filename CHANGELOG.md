@@ -1,7 +1,7 @@
 # Changelog
 
-No version has been released. The [capability matrix](docs/capabilities.md) compares
-the newest one with 0.2.0.dev0 (`5dd6e10`).
+No version has been released. [What was measured](docs/measurements.md) names the
+commit of each result.
 
 ## Unreleased · 0.6.0.dev0
 
@@ -16,6 +16,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 
 - `brief.txt` of a check asks for all steps in one go, with rules against hiding code from the scan,
   weakening tests and made-up repairs. Before, it asked to stop after each step.
+- The documents are shorter: ten pages in `docs` instead of 23. Figures and known gaps are kept.
 - A check keeps one more private file, `check-state.json`. Version 0.5 refuses such records and
   leaves them as they are.
 
@@ -42,10 +43,10 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   file to file in Python, JavaScript, TypeScript, Go and Java. Only what the code
   shows in one place is called a problem. An input that seems to reach a dangerous call is
   probably a weakness, and the rest is a question. The README says [what was
-  measured](README.md#what-was-measured), the [limitations](docs/limitations.md#code-scan) name
-  known mistakes, and a [comparison](docs/comparison.md) shows other scanners beside it.
+  measured](docs/measurements.md), the [limitations](docs/limitations.md#code-scan) name
+  known mistakes, and a [comparison](docs/measurements.md) shows other scanners beside it.
 - A fix brief for each recommendation of the check, with an example for common frameworks.
-- `check` compares the versions in [lock files](docs/dependencies.md) with published
+- `check` compares the versions in [lock files](docs/check.md#packages-with-known-advisories) with published
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.
 - Lists of packages up to 32 MiB are read, also from GitHub.
@@ -84,12 +85,12 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - Fix briefs: plain text for a developer or a coding assistant, with the places, what to use
   instead, what else must change and how to test it.
 - `crypto-findings.json`, which `findings import` accepts, to track each result to its fix.
-- [GitHub addresses](docs/github.md): `check` can download one state of a repository, after
+- [GitHub addresses](docs/check.md#check-a-github-repository): `check` can download one state of a repository, after
   you confirm the address, and removes the copy at the end.
 - Other weaknesses: `check` can run Opengrep if you install it and
   name rules. BlackScope includes neither.
-- [Evaluation of the code scan](docs/quantum-evaluation.md), with labels frozen before the
-  first run. [On real public projects](README.md#what-was-measured) the scan misses most uses
+- [Evaluation of the code scan](evaluation/README.md), with labels frozen before the
+  first run. [On real public projects](docs/measurements.md) the scan misses most uses
   that go through a project's own classes, constants or files.
 - An [example project](examples/code_check) with its [reports](examples/reports).
 
@@ -129,7 +130,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   finding says when it may not apply and how to check a change.
 - [Installer](docs/install.md) with upgrade, rollback, offline use and removal;
   identical builds from one commit; dependency inventory; upgrade and advisory checks.
-- [Findings evaluation](docs/evaluation.md) with labels frozen before scoring.
+- [Findings evaluation](evaluation/README.md) with labels frozen before scoring.
 - Issue templates. CI on Python 3.12 to 3.15 and on OpenSSL 3.5.
 
 **Changed**

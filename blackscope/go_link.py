@@ -104,7 +104,6 @@ FILLS = {
 WRITTEN = ("io.", "fmt.F")
 BUFFERS = ("strings.Builder", "bytes.Buffer", "bufio.Writer", "text/tabwriter.Writer")
 WRITERS = ("net/http.ResponseWriter", "github.com/gin-gonic/gin.ResponseWriter")
-WRITER_NAMES = {**dict.fromkeys(WRITERS, "net/http.ResponseWriter")}
 # Parts of library objects that are tested in one place and used in another.
 PARTS = ("archive/zip.File", "archive/tar.Header.", "net/http.Request.URL.")
 PATHS = ("net/url.URL.EscapedPath",), ("github.com/gofiber/fiber.Ctx.Path",)
