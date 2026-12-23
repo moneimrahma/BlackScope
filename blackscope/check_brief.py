@@ -35,6 +35,8 @@ SAID = {
 WHOLE = {"If visitors may name any address"}
 
 LIMITS = """\
+WHAT THIS TEXT IS
+
 BlackScope wrote this text by set rules after reading the code once. It changed nothing and
 tested nothing. A place is something that was seen in the code, not a proven weakness, and
 more places may exist.
