@@ -8,7 +8,7 @@ Private. This report says where your code may be weak.
 
 **Checked:** code\_check
 
-**Result:** No problem was found that the code itself shows.
+**Result:** No problem was found that the code itself shows. BlackScope finds only a part of all weaknesses. It can miss, for example, a record that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy. Check yourself who may read and change each record.
 
 **Cryptography:** 8 quantum-vulnerable, 3 outdated. Also 1 with a post-quantum name.
 
@@ -16,7 +16,7 @@ Private. This report says where your code may be weak.
 
 ## Fix, the most serious first
 
-No problem was found that the code itself shows.
+No problem was found that the code itself shows. BlackScope finds only a part of all weaknesses. It can miss, for example, a record that is not tied to its owner, in Supabase queries or in FastAPI with SQLAlchemy. Check yourself who may read and change each record.
 
 ## Cryptography
 
