@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import crypto_store, dependency_check, workflow
 from .check_marks import Lines, alike, around, counted, numbers
-from .crypto_analysis import BROKEN, COMPLEX, NESTED, UNSUPPORTED
+from .crypto_analysis import UNSUPPORTED
 from .crypto_catalog import OUTDATED, UNKNOWN, VULNERABLE
 from .crypto_report import REASON_TEXT, where
 from .crypto_scan import is_test
@@ -38,8 +38,6 @@ FOUND_BY = {
     "open-database-rules": {"settings"},
 }
 SCRIPTS = {"javascript", "typescript"}
-# Secrets are also found in text that cannot be understood as code.
-TEXT_READ = {BROKEN, COMPLEX, NESTED, UNSUPPORTED}
 IN_CODE = "secret-in-code"
 # Folders with copies of foreign code, to which own code could have been moved.
 COPIES = re.compile(r"(?:.*/)?(?:_?vendor(?:ed)?|third[_-]?party|Godeps|Pods)")
@@ -241,10 +239,13 @@ def _folder(path):
     return path.rpartition("/")[0]
 
 
-def _related(path, reason, item):
-    """Whether a file can matter for a result in another one. Folders always can."""
+def _related(path, reason, item, read):
+    """Whether a file can matter for a result in another one. Folders always can.
+
+    read: whether its text was read. A file with the same reason can be left unopened."""
     if item.get("class") == IN_CODE:
-        return reason not in TEXT_READ
+        # Keys are found in the text of any language, but not always in broken code.
+        return not read or reason != UNSUPPORTED
     one, two = language(path), language(item["path"])
     if two and reason == UNSUPPORTED and path.lower().endswith(".sh"):
         return False  # The scan follows no way through a shell script.
@@ -299,7 +300,8 @@ def _elsewhere(item, there, other):
     input, a check in front of a route or moved code can be in it."""
     known = other.code_unread()
     for path, reason in sorted(there.code_unread().items()):
-        if path not in known and _related(path, reason, item):
+        read = path in there.files
+        if path not in known and _related(path, reason, item, read):
             return _why(path, reason)
     return None
 
