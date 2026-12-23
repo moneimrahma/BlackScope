@@ -105,18 +105,17 @@ your code is safe: no result means that nothing known was seen in the files it r
 
 ### What was measured
 
-<!-- final figures of 0.5: accuracy, time and memory -->
-**OPEN: the final figures of 0.5, commit `9c0f8be`, are missing here.** Accuracy: which projects,
-who read the results, and for each part of the result how many were right, wrong and unclear.
-What was missed. Time and memory: from the smallest to the largest project.
+<!-- final figures of 0.5: accuracy -->
+**OPEN: the accuracy of 0.5, commit `9c0f8be`, is missing here.** Which projects, who read the
+results, and for each part of the result how many were right, wrong and unclear. What was missed.
 <!-- end of final figures -->
 
 An input that seems to reach a dangerous call is not called a problem, but probably a weakness
 that you must check. Read each result at its place before you act on it.
 
-**Size.** BlackScope is built for projects of up to about 2,000 files. Far larger ones are read
-only in part, and [can need several GiB of memory](docs/limitations.md#code-scan). The report
-lists what was not read.
+**Size.** BlackScope is built for projects of up to about 2,000 files. Those we tried took up to
+32 seconds and 371 MiB of memory. Far larger ones are read only in part, and [can need several
+GiB](docs/capabilities.md#measured-time-and-memory). The report lists what was not read.
 
 **Cryptography.** There are two results, which belong together. Both are for commit
 `5c75277`:

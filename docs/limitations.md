@@ -73,10 +73,10 @@ This page lists the important limits in one place. Each links to the detail.
   or whether a fix works.
 - **BlackScope is built for projects of up to about 2,000 files.** Far larger ones are read only
   in part, and the report lists what was not read.
-<!-- final figures of 0.5: the largest project -->
-- Memory grows with the project and has no fixed limit for all parts together. Two large projects
-  needed 1.3 and 1.6 GB. One of about 19,600 files needed about 3 GiB and ten minutes.
-<!-- end of final figures -->
+- Memory grows with the project and has no fixed limit for all processes together. Two large
+  projects needed 1.3 and 1.6 GB. One of about 19,800 files took 4.7 GiB over all processes and
+  about four minutes. 7,998 of its files were too complex to finish, and one part of the check
+  did not finish, so all its results were missing. The report says so.
 - **On a large project the result depends on how fast the computer is.** Each part of the check
   has a [time limit](check.md#speed-and-limits), and on a slower computer it cuts at another
   place. A weakness behind that place is not reported. Two computers, and even two runs on one,

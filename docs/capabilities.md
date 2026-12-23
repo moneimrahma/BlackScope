@@ -84,7 +84,21 @@ findings commands at `e657db6`:
 
 The time depends on the text, not only on its size.
 
-<!-- final figures of 0.5: time and memory -->
-**OPEN: time, peak memory and files too complex to finish for `check` at `9c0f8be`,** from the
-smallest to the largest project.
-<!-- end of final figures -->
+The code check on public projects at `9c0f8be`, the release commit of 0.5, with four processes.
+Memory is that of all processes together. One run each:
+
+| Files in the project | Mostly | Time | Peak memory | Files too complex to finish |
+| ---: | --- | ---: | ---: | ---: |
+| 102 | Python | 0.5 s | 102 MiB | 0 |
+| 653 | Python | 6.0 s | 172 MiB | 1 |
+| 1,850 | Python and Vue | 31.5 s | 371 MiB | 5 |
+| 2,233 | TypeScript | 24.5 s | 500 MiB | 0 |
+| 2,360 | Python | 38.1 s | 644 MiB | 8 |
+| 4,878 | TypeScript | 123.3 s | 1.3 GiB | 1,054 |
+| 7,741 | TypeScript | 117.4 s | 1.3 GiB | 619 |
+| 19,793 | Python and TypeScript | 250 s | 4.7 GiB | 7,998 |
+
+The last row is the whole command. The others are reading and judging without writing the
+report. In the last project, one part of the check did not finish. With one process, the first
+three took 0.8, 10.9 and 54.5 seconds and gave the same result. The largest ones meet time
+limits, so [two runs can differ](check.md#speed-and-limits) there.
