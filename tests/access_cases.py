@@ -3096,4 +3096,15 @@ class Line(models.Model):
 from django.urls import path
 from . import views
 urlpatterns = [path("invoices/<int:key>", views.show), path("invoices/<int:key>/again", views.again)]
+##### ts a comparison inside the field for who may see it|S?
+=== app/api/shared/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, visibility: { equals: "open" } } }));
+}
+=== app/api/active/[id]/route.ts
+import { prisma } from "@/lib/prisma";
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  return Response.json(await prisma.invoice.findFirst({ where: { id: params.id, status: { equals: "open" } } }));
+}
 """

@@ -674,7 +674,10 @@ def shown(value, name=None):
         ):
             return True  # privacy="public"
         elif depth < 4 and first.lower() not in ("not", "nor", "$nor", "or", "$or"):
-            left += [(k, v, depth + 1) for k, v in (one.table or {}).items()]
+            for k, v in (one.table or {}).items():
+                # { visibility: { equals: "open" } }
+                same = k in ("equals", "eq", "$eq")
+                left.append((key if same else k, v, depth + 1))
     return False
 
 
