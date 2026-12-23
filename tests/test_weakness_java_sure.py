@@ -239,6 +239,22 @@ for (int i = 0; i < 9; i++) s += r.nextInt(10); u.setPassword(encoder.encode(s))
             got = told(text % address + chain)
             self.assertEqual([row[1] for row in got], [certainty], address)
 
+    def test_code_behind_a_condition_is_always_read(self):
+        """Another branch, or another class, can hold a condition that is false."""
+        read = "return new FileInputStream(q);"
+        for text, more in (
+            (f"if (enabled) {{ {read} }} else if (false) {{ return null; }}", ""),
+            (
+                f"if (off) {{ {read} }}",
+                "static class B { static final boolean off = false; }",
+            ),
+        ):
+            with self.subTest(text=text):
+                got = self.route(
+                    f"{text} return null;", f"boolean enabled, off; {more}"
+                )
+                self.assertEqual(len(got), 1)
+
     def test_methods_with_the_name_of_a_view(self):
         """In Python these answer a request. In Java they are methods like others."""
         for name in ("get", "post", "put", "patch", "delete"):
