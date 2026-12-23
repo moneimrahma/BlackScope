@@ -6,7 +6,6 @@ stand in the modules named after what they read.
 
 import posixpath
 import re
-from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import date
 
@@ -312,8 +311,8 @@ def _database(facts, project):
         groups.setdefault(database.home(path), {})[path] = found
     unread = any(map(database.wanted, project.unread))
     secured = any(found.secures for found in facts.values())
-    changes = {p: database.touched(f.script) for p, f in facts.items() if f.script}
-    everywhere = Counter(word for words in changes.values() for word in words)
+    known = {path: found.script for path, found in facts.items() if found.script}
+    changes = {}
     told, tables, budget = set(), [], database.Budget()
     # The Supabase folders come first. A copy of their statements elsewhere adds nothing.
     for folder in sorted(groups, key=lambda name: (name.startswith("beside "), name)):
@@ -331,11 +330,22 @@ def _database(facts, project):
         # Outside a Supabase folder it is not known which database the files are for.
         whole = not (beside or unread or secured)
         whole = whole and not any(found.problem for found in files.values())
-        here = Counter(w for p in database.ordered(scripts) for w in changes[p])
+        whole = whole and any(spot.certainty == FOUND for _, spot, _ in judged)
+        # Another file, such as a script that is run by hand, can change a table.
+        others = known.keys() - database.ordered(scripts) if whole else ()
+        elsewhere = set()
+        try:
+            for path in others:
+                if path not in changes:
+                    budget.spend(words=len(known[path].kinds))
+                    changes[path] = database.touched(known[path])
+                budget.spend(visits=1 + len(changes[path]))
+                elsewhere |= changes[path]
+        except database.TooMuch:
+            whole = False
         for path, spot, subject in judged:
-            # Another file, such as a script that is run by hand, can change it.
-            names = database.ANY, (subject or "").rpartition(".")[2].lower()
-            if not whole or any(everywhere[n] > here[n] for n in names if n):
+            names = {database.ANY, (subject or "").rpartition(".")[2].lower()}
+            if not whole or names & elsewhere:
                 spot.certainty = CHECK
             if folder.startswith("beside ") and (spot.kind, subject) in told:
                 continue
