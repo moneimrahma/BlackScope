@@ -7,9 +7,8 @@ recommends changes in order. It is offline, changes nothing and never runs the c
 It looks for **cryptography only**. For other weaknesses, use [`check`](check.md).
 
 **It misses many uses in real projects**, as it did when it was tried on
-[some of them](../README.md#what-was-measured). It follows names and values from file to
-file, but [not through everything](#from-file-to-file), and it only knows libraries that it
-has a rule for. If your project has, for example, its own class for encryption, look at that
+[some of them](../README.md#what-was-measured). It follows names and values inside one file
+only, and it only knows libraries that it has a rule for. If your project has, for example, its own class for encryption, look at that
 class and at the places that use it yourself. A short or empty result does not mean that
 there is little to change.
 
@@ -171,32 +170,6 @@ Two things can confuse here:
   the next import marks the **second** item as not present, and the first one now stands for
   the use that is left. The number of open uses is right. Go by the line in the newest scan.
 
-### From file to file
-
-In Python, JavaScript, TypeScript and Java, a constant, a function or a class of one file
-is followed into the files of the same project that import it. If `settings.py` has
-`BITS = 1024` and `keys.py` makes an RSA key with it, the result stands at the place in
-`keys.py`. It names the size, and it is the same whichever file is read first.
-
-- Imports are only looked up in the list of files that were read. Nothing is imported, run
-  or read outside the folder. Other names for folders are known from `package.json`,
-  `tsconfig.json` and `jsconfig.json`.
-- Go is followed inside one file only. A size or an algorithm that comes from another file,
-  also from one of the same package, is reported without the size or as `unknown`.
-- If several places call a function with different sizes, the smallest one counts. If one of
-  them passes a size that nobody can see, a key of 2048 bits or more is reported without a
-  size.
-- A key that one file makes and another one uses is reported in both files.
-- Not followed: names that a framework connects, such as injected objects in Spring, names
-  that are put together when the program runs, more than four functions between a call and
-  what it uses, and installed packages.
-- A file can belong to more code than is followed for one file, or the time for a large
-  project can be used up: 20 seconds for a file and 120 seconds of processor time for a
-  language, times the number of processes of `check --jobs`. The report then says at its end
-  how many files that is. They were read, but an algorithm or a size from another file can be
-  missing there. Files with tests wait until the others are done. In a project with
-  thousands of files this is usual, so there the results are followed only in part.
-
 ## What is not found
 
 - Code in other languages than Python, JavaScript, TypeScript, Go and Java. This version has
@@ -221,8 +194,8 @@ is followed into the files of the same project that import it. If `settings.py` 
   on purpose does not count: dependencies, version control, caches, BlackScope's own
   records, generated and minified files, binary content, links, special files, and files
   that are neither code nor settings. True does not mean that everything was found.
-- What reaches cryptography through other files in a way that is
-  [not followed](#from-file-to-file).
+- What spans several files. Names are followed inside one file only. A size or an algorithm
+  that comes from another file is reported without the size, as `unknown`, or not at all.
 - What a library, load balancer, cloud service or device does by itself. The default of a
   library depends on the installed version, which the code does not show.
 - Algorithms chosen by a setting outside the code. They appear as `unknown` or not at all.
@@ -261,7 +234,7 @@ A weak value **can be reported although it is not used** when:
   earlier setting can be reported, even if your code replaced it at the start of the chain.
 - two values go through the same helper function, such as one that trims a name. What the
   helper returns can stand for both of them.
-- a value is shared by the whole file or by several, and a function sets it. Both values
+- a value is shared by the whole file, and a function sets it. Both values
   count, because nobody knows when the function runs: the earlier one, even if the function
   always runs before the value is used, and the new one, even if it never runs.
 - one entry of a list is replaced. What was there before still counts. Values that are

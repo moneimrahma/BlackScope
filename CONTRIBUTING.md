@@ -24,7 +24,7 @@ To try the command itself, see the developer route in [Install](docs/install.md#
 python -I scripts/audit.py
 ruff format --check .
 ruff check .
-python -m unittest discover -s tests
+python scripts/run_tests.py
 python -m tests.benchmark
 ```
 

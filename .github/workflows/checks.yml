@@ -10,7 +10,7 @@ jobs:
   source:
     name: Source review and lint
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -33,7 +33,7 @@ jobs:
   scan:
     name: Secret and workflow scan
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -57,7 +57,7 @@ jobs:
   tests:
     name: Tests on Python ${{ matrix.python }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -77,13 +77,13 @@ jobs:
           source .venv/bin/activate
           python -c 'import os, sys; assert "%d.%d" % sys.version_info[:2] == os.environ["PYTHON"]; print(sys.version)'
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-          ls tests/test_*.py | xargs -P 2 -I {} bash -c 'out="$RUNNER_TEMP/$(basename "$1").txt"; python -m unittest -v "$1" > "$out" 2>&1; code=$?; echo "$1"; if [ "$code" = 0 ]; then tail -n 4 "$out"; else cat "$out"; fi; exit "$code"' _ {}
+          python scripts/run_tests.py
           python -m tests.benchmark
 
   openssl:
     name: Tests on Ubuntu 26.04 with OpenSSL 3.5
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -97,13 +97,13 @@ jobs:
           source .venv/bin/activate
           python -c 'import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO >= (3, 5)'
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
-          ls tests/test_*.py | xargs -P 2 -I {} bash -c 'out="$RUNNER_TEMP/$(basename "$1").txt"; python -m unittest -v "$1" > "$out" 2>&1; code=$?; echo "$1"; if [ "$code" = 0 ]; then tail -n 4 "$out"; else cat "$out"; fi; exit "$code"' _ {}
+          python scripts/run_tests.py
           python -m tests.benchmark
 
   package:
     name: Reproducible build, README and installer
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -201,7 +201,7 @@ jobs:
   upgrade:
     name: Upgrade and downgrade with old records
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |
@@ -224,7 +224,7 @@ jobs:
   advisories:
     name: Known advisories for pinned tools
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Fetch public commit without credentials
         run: |

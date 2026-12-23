@@ -3,7 +3,7 @@
 No version has been released. The [capability matrix](docs/capabilities.md) compares
 the newest one with 0.2.0.dev0 (`5dd6e10`).
 
-## Unreleased · 0.5
+## Unreleased · 0.5.0.dev0
 
 **Added**
 
@@ -23,9 +23,6 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
   advisories that `blackscope advisories update` keeps on your computer. The report says how
   new they are, and which lists of packages could not be compared.
 - Lists of packages up to 32 MiB are read, also from GitHub.
-- The cryptography scan [follows names and values from file to file](docs/crypto-scan.md#from-file-to-file)
-  in Python, JavaScript, TypeScript and Java. Go is still followed inside one file only. It
-  takes longer than in 0.4.
 
 **Changed**
 
@@ -48,7 +45,7 @@ the newest one with 0.2.0.dev0 (`5dd6e10`).
 - A code scan of 0.4 that holds results of Opengrep can be inspected and deleted. Version 0.4
   itself refused, because its report also names the findings record with those results.
 
-## Unreleased · 0.4.0.dev0
+## 0.4.0.dev0
 
 **Added**
 

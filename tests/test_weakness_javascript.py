@@ -975,6 +975,43 @@ class Inside(Flow):
             [("libs/a.js", "too-complex")],
         )
 
+    def test_the_time_can_end_inside_a_function(self):
+        """One very long function does not use up what the other detectors need."""
+        calls, call = [], weakness_flow.Flow.call
+
+        def count(flow, *given):
+            calls.append(flow.limit)
+            return call(flow, *given)
+
+        text = "function show(a) {\n" + "  go(a)\n" * 500
+        text += "  document.body.innerHTML = location.hash\n}\n"
+        gap = [("a.js", "too-complex")]
+        # In the second turn the results of the first one stay, as questions.
+        for limit, entries, gaps in (
+            (weakness_flow.FIRST, [], gap),
+            (weakness_flow.SECONDS, [("xss", 502, "check")], []),
+        ):
+            calls.clear()
+            late = lambda flow: flow.limit * (2 if calls.count(limit) > 20 else 0)  # noqa: B023, E731
+            with (
+                self.subTest(limit=limit),
+                patch.object(weakness_flow.Flow, "call", count),
+                patch.object(weakness_flow.Flow, "elapsed", late),
+            ):
+                result = scan({"a.js": text})
+                self.assertLess(calls.count(limit), 40)
+                self.assertEqual(
+                    [
+                        (e["class"], e["line"], e["certainty"])
+                        for e in result["entries"]
+                    ],
+                    entries,
+                )
+                self.assertEqual(
+                    [(e["path"], e["reason"]) for e in result["skipped"]["entries"]],
+                    gaps,
+                )
+
     def test_long_objects_leave_room_for_input(self):
         fields = ", ".join(f"n{n}: 'v{n}'" for n in range(60))
         self.check(
@@ -1461,11 +1498,16 @@ class Components(Flow):
                     "<script>\n  document.body.innerHTML = location.hash\n</script>\n"
                     "<script type='application/json'>\n{ not code\n</script>\n"
                 ),
+                "d.astro": (
+                    "<!-- one\n--- -->\n<!-- two -->\n---\n"
+                    "const q = Astro.url.searchParams.get('q')\n---\n<p set:html={q} />\n"
+                ),
             },
             ("xss", "b.svelte", 6),
             ("open-redirect", "c.astro", 3),
             ("xss", "c.astro", 6),
             ("xss", "c.astro", 9),
+            ("xss", "d.astro", 7),
         )
 
 
