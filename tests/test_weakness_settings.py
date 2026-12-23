@@ -1184,6 +1184,28 @@ class HeaderTests(unittest.TestCase):
             {(1, "runs-as-root", "found")},
         )
 
+    def test_a_pod_user_is_only_sure_for_a_single_image(self):
+        image = 'FROM node:22\nCMD ["node", "a.js"]\n'
+        pod = (
+            "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: shop/web:1\n"
+            "      securityContext:\n        runAsNonRoot: true\n"
+        )
+        for path, text in (
+            ("k8s/web.yaml", pod),
+            ("chart/values.yaml", "securityContext:\n  runAsUser: 1001\n"),
+            ("aws/task-definition.json", '{"user": "1000"}'),
+        ):
+            one = {"web/Dockerfile": image, path: text}
+            self.assertEqual(results(one), set(), path)
+            self.assertEqual(results(one | {"Dockerfile.dev": image}), set(), path)
+            (asked,) = look(one | {"jobs/Dockerfile": image})[0]
+            self.assertEqual(asked.certainty, "check", path)
+            places = [asked.path, *(step.path for step in asked.steps)]
+            self.assertEqual(places, ["web/Dockerfile", "jobs/Dockerfile"], path)
+        host = {"heroku.yml": "build:\n  docker:\n    web: Dockerfile\n"}
+        both = {"web/Dockerfile": image, "jobs/Dockerfile": image}
+        self.assertEqual(results(both | host), set())
+
     def test_root_is_said_once(self):
         image = 'FROM node:22\nCMD ["node", "a.js"]\n'
         other = 'FROM node:22\nENTRYPOINT ["/entrypoint.sh"]\n'
