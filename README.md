@@ -2,9 +2,18 @@
 
 **You build it. I test it. You fix it.**
 
-BlackScope reads the code of your web application on your own computer and tells you what to fix. It
-runs in the terminal, works offline and never runs or changes your code. **It does not find every
-vulnerability**, and it does not crawl, attack or sign in anywhere.
+BlackScope reads the code of your web application on your own computer, tells you what to fix, and writes the text that
+lets your coding assistant fix it. Then it looks again:
+
+```console
+blackscope check DIRECTORY --confirm-permission   # what to fix, and what only you can answer
+blackscope paste                                  # one text for Claude Code, Cursor or another assistant
+blackscope again --confirm-permission             # what is new, still there or gone
+```
+
+It runs in the terminal, works offline and never runs or changes your code. **It does not find every vulnerability**, and
+it does not crawl, attack or sign in anywhere. [Gone](docs/check.md#what-the-comparison-says) means that the scan no longer
+sees it, not that it is repaired.
 
 It is an [early development version](CHANGELOG.md) without a published release, for founders and small teams
 who want a short, honest list of what to look at.
@@ -30,22 +39,9 @@ blackscope check examples/code_check --confirm-permission
 
 ## Check your own code
 
-Name a folder, or a [GitHub repository](docs/check.md#check-a-github-repository) that you own or may review:
-
-```console
-blackscope check DIRECTORY --confirm-permission
-```
-
-Then let your coding assistant repair it. `paste` prints one text for Claude Code, Cursor or another assistant that has
-your project open. When it is done, look again:
-
-```console
-blackscope paste
-blackscope again --confirm-permission
-```
-
-This says [what is new, still there or gone](docs/check.md#what-the-comparison-says). Gone means that the scan no longer
-sees it, not that it is repaired.
+Give `check` a folder, or a [GitHub repository](docs/check.md#check-a-github-repository), that you own or may review.
+Save the state of your code before your assistant changes it, for example with a Git commit. Then
+[paste the text, let it work and look again](docs/check.md#fix-it-with-your-coding-assistant).
 
 - **It reads** Python, JavaScript, TypeScript, Go and Java, containers, workflows, database rules, server
   settings, certificates and [lock files](docs/check.md#packages-with-known-advisories).
@@ -101,8 +97,6 @@ option can [ask a local one](docs/architecture.md#optional-advice).
 | Change something | [Contributing](CONTRIBUTING.md) |
 
 Reviewing for someone else? Read [Responsible use](SECURITY.md#responsible-use) and the
-[checklist](docs/reviews.md#checklist-for-a-real-request) first. Startups interested in a
-review can use the public interest form under **Issues**. Share public information only. It does not grant
-permission.
+[checklist](docs/reviews.md#checklist-for-a-real-request) first.
 
 [Apache License 2.0](LICENSE) · [Notice](NOTICE) · [Third-party inventory](THIRD_PARTY_LICENSES.md)
