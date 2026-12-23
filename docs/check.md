@@ -137,7 +137,8 @@ assistant may see it.
   such as `vendor`, has more in it, or if code moved among the tests, its results are not called
   gone. For folders that are never read, such as `node_modules` or `.next`, and for files that
   the last check could not read either, there is only a note with their names. Code that moved from
-  the program into a shell script is called gone, because the scan does not follow an input there.
+  the program into a shell script is called gone, because the scan does not follow an input there. A key that moved into
+  a file that is not read as code, such as `.txt`, `.bak`, HTML or a file without an ending, is called gone too.
 - **Several places in one result.** Some questions stand for several places. When the first one is
   repaired, the next one appears. It is listed as still there, with a note.
 - **Unclear cases** say so. BlackScope recognizes lines by short marks without quoted text and
