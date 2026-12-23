@@ -121,8 +121,9 @@ A fixed rule drew 20 open source web apps. Up to 40 results of each row were rea
 containers. In the first run, 17 were about containers, and the five about anything else were
 wrong. In our [own rounds](../README.md#what-was-measured), 74 of 75 settings of containers were
 right. Mostly the rules differ: here, an open database port is wrong if the project says that the
-file is only for development, a test or a demo, and there it is right. By the rule used here, 59
-of those 75 were right, 3 of them unclear. By the rule used there, 15 of these 17 were.
+file is only for development, a test or a demo, and there it is right. By the rule used here, at
+most 59 of those 75 were right, because 3 of the 59 are unclear. By the rule used there, 15 of
+these 17 were.
 
 | Tool | Seconds for one app: middle, longest | Most memory |
 | --- | --- | --- |

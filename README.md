@@ -127,8 +127,8 @@ were right. Of the other 41, only 25 were, so read those with more care. Adding 
 rounds was not planned beforehand.
 
 An open database port counts as right here even in a file that is only for development, a test or
-a demo. Counted as wrong there, 59 of the 75 settings of containers were right, 3 of them
-unclear, and 84 of all 116 results, 72 percent.
+a demo. Counted as wrong there, at most 59 of the 75 settings of containers were right, because 3
+of the 59 are unclear. Of all 116 results it is then at most 84, 72 percent.
 
 In round 1, 150 of 384 results were read: 63 were wrong and 13 stayed undecided. The 55 percent
 take into account how often each kind of result came up. In round 5, one mistake made 9 of the
