@@ -145,6 +145,9 @@ assistant may see it.
   values, so it cannot tell whether only a value in a line was changed.
 - **After an update of BlackScope** old results cannot be compared where its rules may differ.
   A new `blackscope check` starts afresh.
+- **Nothing changed.** If the results are the same as last time, `again` says that pasting the text
+  again will probably not help, and lists what a person has to decide for each place. You can stop
+  there if you have a good reason for every place. BlackScope does not check the reasons.
 
 **Nothing left is not the same as safe.** In our own test with three small apps, 23 of 93
 planted weaknesses were still open when everything that BlackScope had reported was repaired. It

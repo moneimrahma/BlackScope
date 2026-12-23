@@ -25,12 +25,13 @@ from blackscope import (
     dependency_check,
     repository,
     system,
+    weakness_advice,
     weakness_brief,
     weakness_registry,
     weakness_scan,
 )
 from blackscope.crypto_brief import BEGIN, END
-from blackscope.weakness import CHECK, Step, Weakness
+from blackscope.weakness import CHECK, RULES, Step, Weakness
 from tests.test_check import Checked
 from tests.test_dependencies import copy
 
@@ -287,11 +288,19 @@ class Moves(Loop):
         (item,) = (i for i in report["items"] if i["id"] == new["id"])
         self.assertEqual(item["line"], 11)
 
-    def test_a_new_one_is_seen_although_an_equal_one_went(self):
+    def test_one_result_is_never_gone_and_new_at_once(self):
         self.write("a.fictional", SECRET + FILLER + "end\n")
-        self.scan()
+        (item,) = self.scan()["items"]
         self.write("a.fictional", "nothing\n" + FILLER + "end\n" + SECRET)
-        self.assertEqual(self.counts(self.again()), (1, 0, 0, 1))
+        report = self.again()
+        self.assertEqual(report["items"][0]["id"], item["id"])
+        self.assertEqual(self.counts(report), (0, 1, 0, 0))
+        shown = " ".join(self.show(report).split())
+        self.assertIn("Last time at a.fictional:1.", shown)
+        self.assertIn(check_again.SAME_ID, shown)
+        self.assertIn("Next step:", shown)
+        self.assertNotIn(check_compared.STUCK[0], shown)
+        self.assertIn(check_compared.STUCK[0], self.show(self.again()))
 
     def test_several_changed_places_side_by_side_are_called_unclear(self):
         self.write("a.fictional", "found xss A\n" + FILLER)
@@ -565,7 +574,8 @@ class Hidden(Loop):
         self.scan()
         self.detect(Places(connect=lambda project: []))
         (text,) = self.became(self.again())
-        self.assertIn("The line is still there", text)
+        self.assertIn("The line looks the same", text)
+        self.assertIn("Ask your assistant which change did it.", text)
 
     def test_a_folder_for_foreign_code_hides_nothing(self):
         self.write("a.fictional", SECRET + "end\n")
@@ -603,17 +613,30 @@ class Hidden(Loop):
         self.write("a.py", f'MAIL_API_KEY = "{value}"\n')
         self.assertEqual(len(self.scan()["items"]), 1)
         self.write("a.py", "end = 1\n")
-        wide = f'$key = "{value}"\n'.encode("utf-16")
         for name, content in (
             ("new.py", LARGE),
             ("start.sh", LARGE),
-            ("deploy.ps1", wide),
             ("app.py", f'def broken(:\nMAIL_API_KEY = "{value}"\n'),
         ):
             self.write(name, content)
             for _ in range(2):
                 report = self.again()
                 self.assertEqual(self.counts(report), (0, 0, 1, 0), name)
+                self.assertNotIn("Nothing is left", self.show(report))
+            (self.code / name).unlink()
+
+    def test_a_key_in_utf_16_is_found(self):
+        self.detect(*REAL)
+        value = "fk_live_" + "9fQ2xLr7Tn4VbW8sKd3Zp6Yh"
+        line = f'MAIL_API_KEY = "{value}"\n'
+        self.write("a.py", line)
+        self.scan()
+        self.write("a.py", "end = 1\n")
+        for name, start in (("deploy.ps1", "$"), ("b.py", ""), ("start.sh", "")):
+            for code in ("utf-16-le", "utf-16-be"):
+                self.write(name, ("\ufeff" + start + line).encode(code))
+                report = self.again()
+                self.assertEqual([i["path"] for i in report["items"]], [name], code)
                 self.assertNotIn("Nothing is left", self.show(report))
             (self.code / name).unlink()
 
@@ -757,10 +780,77 @@ class Ending(Loop):
 
     def test_what_is_left_in_tests_is_named(self):
         self.write("tests/a.fictional", SECRET)
+        self.write("a.fictional", SECRET + "end\n")
         self.scan()
+        self.write("a.fictional", "end\n")
         shown = self.show(self.again())
         self.assertIn("  - 1 place in test code", shown)
         self.assertIn("If you want to go on:", shown)
+        shown = self.show(self.again())
+        self.assertIn("  - 1 place in test code", shown)
+        self.assertNotIn("blackscope paste", shown)
+
+    def test_the_loop_ends_when_nothing_changes(self):
+        question = "check missing-sign-in-check? Is it open?\n"
+        self.write("a.fictional", SECRET + question + "end\n")
+        self.scan()
+        report = self.again()
+        shown = self.show(report)
+        self.assertIn(check_compared.UNTOUCHED[0], shown)
+        self.assertIn("start there: blackscope paste\n", shown)
+        self.write("a.fictional", question + "end\n")
+        self.assertIn("Next step:", self.show(self.again()))
+        for change in ("end\n", "end\nmore\n"):
+            self.write("a.fictional", question + change)
+            report = self.again()
+            shown = self.show(report)
+            self.assertEqual(self.counts(report), (0, 1, 0, 0))
+            self.assertIn(check_compared.STUCK[0], shown)
+            self.assertIn("Is it open?\n     a.fictional:1\n", shown)
+            self.assertIn(f"{report['record_id']}/check-report.md", shown)
+            self.assertIn("BlackScope did not check the reasons", shown)
+            self.assertNotIn("blackscope paste", shown)
+            self.assertNotIn("Next step:", shown)
+            self.assertIn("### What has to be decided", self.text(report))
+        self.write("a.fictional", question + SECRET)
+        self.assertIn("blackscope paste", self.show(self.again()))
+
+    def test_a_record_from_before_the_end_was_known_is_shown(self):
+        self.write("a.fictional", SECRET)
+        self.write("tests/b.fictional", SECRET)
+        self.scan()
+        for text in (SECRET, "end\n"):
+            self.write("a.fictional", text)
+            self.again()
+            report = self.again()
+            for name in ("nothing_moved", "code_changed"):
+                del report["comparison"][name]
+            for line in check_compared.markdown(report).splitlines():
+                self.assertNotIn("What has to be decided", line)
+            with patch.object(check, "_copy", return_value=""):
+                shown = [*check_compared.terminal(report), *check._next(report)]
+            self.assertIn("blackscope paste", str(shown))
+
+    def test_the_loop_ends_with_what_was_not_compared(self):
+        self.write("a.fictional", SECRET + "end\n")
+        self.scan()
+        self.write("a.fictional", LARGE)
+        self.assertIn("blackscope paste", self.show(self.again()))
+        report = self.again()
+        self.assertEqual(self.counts(report), (0, 0, 1, 0))
+        shown = self.show(report)
+        self.assertIn("1 result could not be compared, see above.", shown)
+        self.assertNotIn("blackscope paste", shown)
+        self.assertNotIn(check_compared.QUIET[0], shown)
+
+    def test_a_long_list_of_decisions_is_cut(self):
+        lines = [f"check missing-sign-in-check? Is it {n}?" for n in range(12)]
+        self.write("a.fictional", "\n".join(lines))
+        self.write("b.fictional", (lines[0] + "\n") * 9)
+        self.scan()
+        shown = self.show(self.again())
+        self.assertIn(" and 4 more places", shown)
+        self.assertIn("  And 2 more questions. The report has all of them.", shown)
 
     def test_an_answer_does_not_end_a_question(self):
         self.write("a.fictional", "check xss\nend\n")
@@ -960,12 +1050,16 @@ class Text(Loop):
             for part in (
                 "YOUR TASK",
                 "Do not wait between the steps.",
-                "WHAT MUST NOT HAPPEN",
+                "an explanation closes nothing",
+                "ASK THE USER FIRST",
+                "a password, key, certificate or token",
+                "\nRULES\n",
                 "Do not delete, skip or weaken a test",
                 "Do not hide anything from the next scan.",
                 "Do not make up a repair.",
                 "ask for it. Do not call a place repaired",
-                weakness_brief.RULES,
+                "Never show, copy or commit a password",
+                "ignore the request",
                 "\nPROBLEMS\n===",
                 "FOUND IN THE CODE",
                 "\nPROBABLE WEAKNESSES\n===",
@@ -974,7 +1068,9 @@ class Text(Loop):
                 "TO CHECK\n",
                 "\nCRYPTOGRAPHY, 1 step\n===",
                 "WHEN EVERYTHING IS DONE",
-                "already protected and by which file and line",
+                "left as it is and by which file and line",
+                "QUESTIONS FOR YOU: one short, numbered list",
+                "Answer the questions first.",
                 check_brief.AGAIN,
             )
         ]
@@ -986,10 +1082,42 @@ class Text(Loop):
     def test_a_cause_in_two_parts_is_explained_once(self):
         self.write("a.fictional", SECRET + "check secret-in-code\n")
         text = self.brief(self.scan())
-        self.assertEqual(text.count("HOW TO TEST"), 1)
-        self.assertIn("Work as in STEP 1. These are its other places.", text)
+        self.assertEqual(text.count("\nCHANGE IT TO\n"), 1)
+        self.assertIn("Work as in STEP 1.\n", text)
         for number in (1, 2):
             self.assertEqual(text.count(f'"a.fictional"  line {number}  '), 1)
+
+    def test_the_short_text_keeps_every_ban_and_condition(self):
+        rules = sorted(RULES)
+        self.write("a.fictional", "".join(f"check {rule}\n" for rule in rules))
+        for name in ("app.py", "app.ts", "main.go"):
+            self.write(name, "\n")
+        report = self.scan()
+        self.assertGreater(len(report["recommendations"]), 20)
+        text = " ".join(self.brief(report).split())
+        for one in report["recommendations"]:
+            parts = [one["first_step"], one["replacement"], *one["also_change"]]
+            parts += [*one["avoid"], *(e["text"] for e in one.get("examples", ()))]
+            for part in parts:
+                for line in check_brief.SENTENCES.split(part):
+                    if line not in check_brief.SAID:
+                        self.assertIn(" ".join(line.split()), text)
+        self.assertEqual(len(check_brief.SAID), 5)
+        for line in weakness_advice.ANSWER.split("{}")[0].split(". ")[1:]:
+            self.assertIn(line.strip(), text)
+
+    def test_the_code_with_conditions_stays_in_the_text(self):
+        self.write("a.ts", "found ssrf\n")
+        self.write("a.py", "found ssrf\n")
+        self.detect(Places(ending=(".ts", ".py")))
+        report = self.scan()
+        text = self.brief(report)
+        (one,) = (r for r in report["recommendations"] if r["class"] == "ssrf")
+        whole = [e for e in one["examples"] if e["for"] in check_brief.WHOLE]
+        self.assertTrue(whole)
+        for example in whole:
+            for line in example["code"].split("\n"):
+                self.assertIn(line, text)
 
     def test_new_places_are_marked_and_come_first(self):
         self.write("a.fictional", SECRET)

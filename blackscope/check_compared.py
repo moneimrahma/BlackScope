@@ -12,7 +12,7 @@ from .check_again import (
     left,
     said,
 )
-from .crypto_catalog import OUTDATED, UNKNOWN, VULNERABLE
+from .crypto_catalog import OUTDATED, VULNERABLE
 from .crypto_report import CLASS_TEXT, where
 from .findings_export import escape
 from .guidance import many
@@ -20,6 +20,7 @@ from .weakness import CHECK, FOUND, SEVERITIES
 from .weakness_recommend import PROBABLE, group
 
 WIDTH = 88
+MOST_PLACES, MOST_DECISIONS = 6, 10
 MOST = {NEW: 12, STILL: 6, OPEN: 5, GONE: 6}
 WORDS = {
     NEW: "new since last time",
@@ -51,6 +52,36 @@ ANSWERS = (
     "A question stays until the code shows the answer. What your assistant answers does not",
     "close it.",
 )
+HIDDEN_METHOD = "Cryptography is used, but the scan cannot see which method"
+STUCK = (
+    "Nothing on this list changed since the last check. Pasting the text again will probably",
+    "not help. Your assistant left these places as they are, or could not repair them. The",
+    "scan cannot tell which of the two it is. For each one, somebody has to decide:",
+)
+UNTOUCHED = (
+    "Nothing changed. To the scan, the code still looks the same as in the first check.",
+    "If your assistant has not worked on the text yet, start there: blackscope paste{}",
+    "If it has, somebody has to decide each of these places:",
+)
+UNSEEN = (
+    "{} could not be compared, see above. Look at them yourself, or ask a developer to."
+)
+DECIDE = {
+    FOUND: "The code shows this problem. Is there a reason to leave it?",
+    "crypto": "Is this used to protect something? Then a developer should look at it.",
+}
+GO_ON = (
+    "What you can do now:",
+    "  - Look up what your assistant said about each place. It should name a file and line that",
+    "    protects it, or ask you something. Answer its questions, and let it change the code.",
+    "  - If you are not sure, show the report to a developer. It says for each place what could",
+    "    happen, what to change and when it may stay as it is:",
+    "    {}",
+    "  - If there is a good reason for every place, you can stop here. They stay on this list,",
+    "    because an answer changes no code. BlackScope did not check the reasons, and it misses",
+    "    other weaknesses.",
+    "After the next change of the code: blackscope again{} --confirm-permission",
+)
 QUIET = (
     "Nothing that this scan can see is left open.",
     "That does not show that your app is safe. BlackScope misses weaknesses. In our own test",
@@ -72,7 +103,9 @@ def _rank(item):
 def _label(item):
     """(severity or CRYPTO, title, what kind of result it is)"""
     if "classes" in item:
-        name = next(n for n in (OUTDATED, VULNERABLE, UNKNOWN) if n in item["classes"])
+        if not {OUTDATED, VULNERABLE} & {*item["classes"]}:
+            return "CRYPTO", HIDDEN_METHOD, None
+        name = next(n for n in (OUTDATED, VULNERABLE) if n in item["classes"])
         return "CRYPTO", f"{item['algorithm']}: {CLASS_TEXT[name]}", None
     subject = f" ({item['subject']})" if item["subject"] else ""
     return item["severity"].upper(), f"{item['title']}{subject}", KINDS[group(item)]
@@ -147,6 +180,9 @@ def terminal(report):
         yield from textwrap.wrap(f"Note: {line}", WIDTH)
     for name in WORDS:
         blocks = [*(_shown_gone(report) if name == GONE else _shown(report, name))]
+        if name == STILL and stuck(report):
+            # All are listed at the end. Here are those with something to say about them.
+            blocks = [block for block in blocks if len(block) > 2]
         if not blocks:
             continue
         yield ""
@@ -156,9 +192,70 @@ def terminal(report):
         for block in blocks[: MOST[name]]:
             yield from block
         if (more := len(blocks) - MOST[name]) > 0:
-            yield f"  And {many(more, 'more result')}, in the report."
+            yield f"  And {many(more, 'more result')}. The report has all of them, its path is below."
     if any(e["reason"]["text"] == VERSION for e in compared[OPEN]):
         yield f"  {START_OVER}"
+
+
+def unmoved(report):
+    """Whether every result is as it was. Records from before this was kept do not say it."""
+    return report["comparison"].get("nothing_moved", False)
+
+
+def stuck(report):
+    """Whether another round with the same text would probably change nothing."""
+    compared = report["comparison"]
+    return unmoved(report) and bool(left(report)[0] or compared[OPEN])
+
+
+def decisions(report):
+    """[(severity or CRYPTO, what a person has to decide, results)], the worst first."""
+    found = {}
+    for item in sorted(left(report)[0], key=_rank):
+        level, title, _ = _label(item)
+        if "classes" in item:
+            ask = f"{title}. {DECIDE['crypto']}"
+        else:
+            question = item["question"] or DECIDE[FOUND]
+            ask = f"{item['title']}. {question}"
+        found.setdefault((level, ask), []).append(item)
+    return [(*key, held) for key, held in found.items()]
+
+
+def _decide(report):
+    found = decisions(report)
+    for number, (level, ask, held) in enumerate(found[:MOST_DECISIONS], 1):
+        yield from textwrap.wrap(
+            f"{number}. {level}: {ask}",
+            WIDTH,
+            initial_indent="  ",
+            subsequent_indent="     ",
+        )
+        places = list(dict.fromkeys(map(where, held)))
+        more = len(places) - MOST_PLACES
+        text = ", ".join(places[:MOST_PLACES])
+        yield f"     {text}" + (f" and {many(more, 'more place')}" if more > 0 else "")
+    if (more := len(found) - MOST_DECISIONS) > 0:
+        yield f"  And {many(more, 'more question')}. The report has all of them."
+    if waiting := report["comparison"]["counts"][OPEN]:
+        yield f"  - {UNSEEN.format(many(waiting, 'result'))}"
+
+
+def end_of_loop(report, name, project, path):
+    """What to say in place of the next step if nothing moved.
+
+    name and project: what paste and again need to be about this check. path: the report.
+    """
+    first, *rest = STUCK if report["comparison"]["code_changed"] else UNTOUCHED
+    yield ""
+    yield first, "bold"
+    yield from (line.format(name) for line in rest)
+    yield from _decide(report)
+    yield ""
+    first, *rest, last = GO_ON
+    yield first, "bold"
+    yield from (line.format(path) for line in rest)
+    yield last.format(project)
 
 
 def nothing_left(report):
@@ -213,6 +310,14 @@ def markdown(report):
             words = [level.capitalize(), *([kind] if kind else [])]
             words += ["in test code"] if item["test_code"] else []
             text += f"- {escape(title)}: {escape(where(item))}. {', '.join(words)}. {escape(' '.join(lines))} ({item['id']})\n"
+    if stuck(report):
+        first, *_ = STUCK if compared["code_changed"] else UNTOUCHED
+        text += f"\n### What has to be decided\n\n{first}\n\n"
+        for level, ask, held in decisions(report):
+            places = ", ".join(dict.fromkeys(map(where, held)))
+            text += f"- {escape(ask)} {level.capitalize()}. {escape(places)}\n"
+        if waiting := compared["counts"][OPEN]:
+            text += f"- {UNSEEN.format(many(waiting, 'result'))}\n"
     if ending := nothing_left(report):
         text += f"\n{escape(' '.join(line.strip() for line in ending))}\n"
     return text

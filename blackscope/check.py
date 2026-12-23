@@ -430,15 +430,22 @@ def _next(report):
         # Such a path is stored in another form, so it cannot be used as it is.
         project = "DIRECTORY" if "\\" in subject else shlex.quote(subject)
         project = f" {project}"
+    if address:
+        project += f" --confirm-download {address}"
+    if compared and check_compared.stuck(report):
+        path = crypto_store.place(key, crypto_store.CHECK_TEXT)
+        yield from check_compared.end_of_loop(report, name, project, path)
+        return
+    if quiet and check_compared.unmoved(report):
+        return
     yield ""
     yield "Next step:" if not quiet else "If you want to go on:", "bold"
     yield f"  1. Open your project in Claude Code, Cursor or another assistant and paste in what this {'copies' if pipe else 'prints'}:"
     yield f"       blackscope paste{name}{pipe}", "bold"
     yield f"     It asks to fix everything. Also in {crypto_store.place(key, crypto_store.PLAN)}"
-    yield "  2. When your assistant is done, check again. This shows what is gone, still there or new:"
+    yield "  2. When your assistant is done, answer its questions first. Then see what is gone or new:"
     if address:
-        yield "     Bring its changes to GitHub first."
-        project += f" --confirm-download {address}"
+        yield "     Bring its changes to GitHub before that."
     yield f"       blackscope again{project} --confirm-permission", "bold"
     if compared and check_compared.asks(report):
         yield from (f"  {line}" for line in check_compared.ANSWERS)

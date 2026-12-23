@@ -126,10 +126,10 @@ def _example(example):
     return text
 
 
-def _task(recommendation, items, most, new=()):
+def _task(recommendation, items, most):
     parts = [
         ("WHAT WAS FOUND", recommendation["found"]),
-        ("PLACES", _places(recommendation, items, most, new)),
+        ("PLACES", _places(recommendation, items, most)),
         ("WHAT IS WRONG", recommendation["why"]),
         ("WHAT A STRANGER COULD DO", recommendation["could"]),
         (
@@ -174,15 +174,9 @@ def weaknesses(report):
 
 
 def places(one, report, new=()):
-    """The places of one step, for a plan that explained the same work before."""
+    """The places of one step of a plan. new: IDs that the last scan did not have."""
     items = {item["id"]: item for item in report["items"]}
     return f"PLACES\n{_places(one, items, MOST_IN_PLAN, new)}"
-
-
-def task(one, report, new=()):
-    """The text of one step for a plan. new: IDs that the last scan did not have."""
-    items = {item["id"]: item for item in report["items"]}
-    return _task(one, items, MOST_IN_PLAN, new)
 
 
 def steps(report):

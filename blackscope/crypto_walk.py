@@ -121,6 +121,13 @@ def _same(info):
     return info.st_ino, info.st_dev, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def _utf8(content):
+    """UTF-16, as some Windows programs write it, becomes UTF-8."""
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return content.decode("utf-16", "replace").encode("utf-8", "replace")
+    return content
+
+
 class Changed(Exception):
     """The file was written to while it was read."""
 
@@ -301,7 +308,7 @@ class Walk:
             if not stat.S_ISREG(before.st_mode):
                 return None, "special-file"
             head = stream.read(HEAD)
-            analyzer = self.registry.choose(path, head)
+            analyzer = self.registry.choose(path, _utf8(head))
             if analyzer is None:
                 suffix = path.rpartition("/")[2].lower().rpartition(".")
                 known = suffix[1] and suffix[2] in LANGUAGES
@@ -332,9 +339,8 @@ class Walk:
         if analyzer is None:
             self.skip(path, content)
             return
+        content = _utf8(content)
         if not self.registry.raw(path, analyzer):
-            if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
-                content = content.decode("utf-16", "replace").encode("utf-8", "replace")
             if b"\0" in content:
                 self.skip(path, "binary")
                 return
