@@ -60,8 +60,9 @@ sees it, not that it is repaired.
 - **It misses most weaknesses.** Of 111 published ones in real Python and JavaScript projects it reported 21, as
   many as the scanner Opengrep, and mostly different ones. In the last round on projects that no builder had seen,
   21 of 24 results under "Fix" were right, which narrowly missed the goal of 90 percent. Without settings of
-  containers it was 3 of 5. On 20 real web apps, with a stricter rule, only 11 of 22 were right. The reader was the same AI model that wrote BlackScope, and no person checked it.
-  [What was measured](docs/measurements.md) has all figures.
+  containers it was 3 of 5. On 20 real web apps, with a stricter rule, only 11 of 22 were right. The reader was the
+  same AI model that wrote BlackScope, and no person checked it. [What was measured](docs/measurements.md) has all
+  figures.
 - **It misses most cryptography** that goes through a project's own classes, constants or files.
 - **No result does not mean that your code is safe**, and a result can be wrong. Read each place before you act.
 - It does not check whether a fix works. It is no penetration test and no proof of security or compliance.

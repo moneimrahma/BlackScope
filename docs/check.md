@@ -233,8 +233,8 @@ advisory. Without a copy, the lock file is listed as not compared and the check 
 Listed as not fully read: a manifest without a lock file, a damaged lock file, the binary `bun.lockb`
 (`bun install --save-text-lockfile` writes a readable one), and what goes beyond 500,000 packages for the project or
 five million version ranges for an index. From `pom.xml`, versions from a parent or list outside the project, ranges,
-versions that depend on a condition (profiles count as in a build without `-P`), and everything that packages bring along are not known, so it is always listed as
-not fully read. A package that only a profile with such a condition asks for is a question.
+versions that depend on a condition (profiles count as in a build without `-P`), and everything that packages bring
+along are not known, so it is always listed as not fully read. A package that only a profile with such a condition asks for is a question.
 
 One result stands for one package version in one lock file, with all its advisories. It names the lowest version outside
 every known range and, if the files show it, whether only development needs the package and which package brings it in.
