@@ -416,6 +416,69 @@ class Secrets(Case):
         self.one(text.format("sendErrorDev"), "error.stack", "check")
         self.one(text.format("sendError"), "error.stack")
 
+    def test_settings_that_only_other_files_can_read(self):
+        table = "{ mail: { tls: { rejectUnauthorized: false } } }"
+        api = "tls.certificate-check"
+        self.one(f"export const configs = {table};", api, "check")
+        self.one(f"const configs = {table};\nexport {{ configs }};", api, "check")
+        self.one(f"export const configs = {table};\nopen(configs.mail);", api)
+        self.one(f"export const pool = new Pool({table});", api)
+        self.one(f"module.exports = {table};", api, path="knexfile.js")
+
+    def test_a_class_that_only_tests_make(self):
+        text = (
+            "{}class Sender {{\n  send(token) {{\n"
+            "    return fetch('http://203.0.113.7/a', "
+            "{{ headers: {{ Authorization: token }} }});\n  }}\n}}\n"
+        )
+        sender = text.format("export ")
+        make = "import { Sender } from './sender';\nnew Sender().send(key);\n"
+        for files, certainty in (
+            ({}, "check"),
+            ({"src/sender.test.ts": make}, "check"),
+            ({"src/app.ts": make}, "found"),
+            ({"src/app.ts": make.replace("{ Sender }", "{ Sender as S }")}, "found"),
+            ({"src/index.ts": "export * from './sender';"}, "found"),
+            ({"src/index.ts": "export { Sender } from './sender';"}, "found"),
+            ({"src/app.js": "const { Sender } = require('./sender');"}, "found"),
+            ({"src/app.js": "load('mail.Sender');"}, "found"),
+        ):
+            result = found({"src/sender.ts": sender} | files)
+            self.assertEqual(
+                result, [("src/sender.ts", 3, "http.credentials", certainty)], files
+            )
+        for start in ("export default ", "@Injectable()\nexport ", "module.exports = "):
+            result = found({"src/sender.ts": text.format(start)})
+            self.assertEqual([entry[3] for entry in result], ["found"], start)
+        result = found({"src/sender.ts": sender.replace(" {", " extends Base {", 1)})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+        result = found({"src/sender.ts": sender + "export { Sender as Post };"})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+        result = found({"src/sender.ts": sender + "export const one = new Sender();"})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+        text = (
+            "import requests\nclass Sender:\n    def send(self, token):\n"
+            "        requests.post('http://203.0.113.7/a', auth=token)\n"
+        )
+        self.one(text, "http.credentials", "check", "sender.py")
+        result = found({"sender.py": text, "app.py": "from sender import Sender\n"})
+        self.assertEqual([entry[3] for entry in result], ["found"])
+
+    def test_the_same_secret_in_several_compose_files(self):
+        text = (
+            "services:\n  api:\n    image: x\n    environment:\n      {}: '@RANDOM@'\n"
+        )
+        text = text.format("API_TOKEN")
+        files = {name: text for name in ("compose.yml", "deploy/compose.prod.yml")}
+        self.assertEqual(
+            found(files),
+            [("deploy/compose.prod.yml", 5, "settings.secret-in-settings", "found")],
+        )
+        # The value is too weak for the check of settings files.
+        words = text.replace("@RANDOM@", "Correct" + "-horse-battery")
+        result = found({name: words for name in ("a/compose.yml", "b/compose.yml")})
+        self.assertLessEqual(len(result), 1)
+
     def test_a_browser_checks_certificates_itself(self):
         text = 'import io from "socket.io-client";\nio(url, { rejectUnauthorized: false });'
         self.silent(text, "src/Chat.jsx")

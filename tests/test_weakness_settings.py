@@ -366,6 +366,38 @@ class RepeatedTests(unittest.TestCase):
             expected = {(5, "secret-in-settings", certainty)} if certainty else set()
             self.assertEqual(results({path: text.format(value)}), expected, path)
 
+    def test_the_same_secret_in_several_files(self):
+        text = "services:\n  a:\n    image: x\n    environment:\n      API_TOKEN: {}\n"
+        same, other = text.format("Zq7Lm2Xw9Rt4Kp8V"), text.format("Hy5Nd8Vc3Jb6Qf1S")
+        base, dev, test = "compose.yml", "compose.dev.yml", "compose.test.yml"
+        live = "deploy/compose.prod.yml"
+        for files, expected in (
+            ({base: same, dev: same, test: same}, [(base, "check", 2)]),
+            ({base: same, dev: other}, [(base, "found", 0)]),
+            ({base: same, "b/compose.yml": same}, [(base, "found", 1)]),
+            ({base: same, dev: same, live: same}, [(live, "found", 2)]),
+            ({base: same, live: other}, [(base, "found", 0), (live, "found", 0)]),
+            ({dev: same, test: same}, []),
+        ):
+            result = [(w.path, w.certainty, len(w.steps)) for w in look(files)[0]]
+            self.assertEqual(sorted(result), sorted(expected), [*files])
+        twice = same + same[same.index("  a:") :].replace("  a:", "  b:")
+        ((result,), _) = look({base: twice})
+        self.assertEqual((result.line, len(result.steps)), (5, 1))
+
+    def test_a_name_that_pip_does_not_ask_any_more(self):
+        text = "FROM python:3.13\nRUN pip install --trusted-host {} -r a.txt\nUSER 1\n"
+        for host, expected in (
+            ("pypi.python.org", set()),
+            ("pypi.org", {(2, "certificate-check-off", "found")}),
+            (
+                "pypi.python.org --trusted-host pypi.org",
+                {(2, "certificate-check-off", "found")},
+            ),
+            ("pypi.python.org.shop.invalid", {(2, "certificate-check-off", "found")}),
+        ):
+            self.assertEqual(results({"Dockerfile": text.format(host)}), expected, host)
+
 
 class WorkflowTests(unittest.TestCase):
     PATH = ".github/workflows/a.yml"
