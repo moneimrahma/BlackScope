@@ -22,7 +22,7 @@ command at `~/.local/bin/blackscope`. Do not use `sudo` for it. It downloads one
 file, the build tool `flit_core`, and refuses it unless the hash matches
 `requirements-build.txt`. The installed command has no other packages with it.
 
-Make the command available in this terminal and try the built-in fictional example:
+Make the command available in this terminal and try the fictional example:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -85,7 +85,7 @@ python3 scripts/install.py --uninstall
 
 This removes the program and leaves any other file it finds in that folder. Your records stay in `~/.blackscope`. Deal with
 them first if you no longer need them, because `blackscope delete` needs the
-program. See [private retention](assessment-workflow.md#private-retention).
+program. See [private retention](reviews.md#private-retention).
 
 ## Without a network
 

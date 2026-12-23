@@ -1,13 +1,11 @@
 # Review findings that somebody else prepared
 
-Use this when you already have security findings, from a manual review or a
-scanner, and want one private place to check what supports them, remove
-duplicates, track fixes and record who verified them. Everything is offline.
-Import never discovers, tests, opens or contacts anything.
+You have results from a manual review or a scanner, and want one private place to check what
+supports them, remove duplicates, track fixes and record who verified them. Everything is offline.
+Import never tests, opens or contacts anything.
 
-Sanitize the file yourself first. Import removes [listed secret
-formats](#what-redaction-covers) as a safety net and flags some text that may still
-hold a secret. It cannot tell you that a file is clean.
+**Remove secrets from the file yourself first.** Import takes out [listed formats](#what-redaction-covers)
+as a safety net and flags some other text. It cannot tell you that a file is clean.
 
 ## Walk through the fictional example
 
@@ -25,11 +23,9 @@ blackscope findings status "$record"
 blackscope findings list "$record"
 ```
 
-You now have four items, all `external-report`. The review listed one finding
-twice, so it became one item with two occurrences. Two items name the same
-category and component in different sources, so BlackScope asks you to decide.
-Copy the two IDs from this list. `kept` is the one titled "Members can open
-another member's booking":
+You now have four items, all `external-report`. Two name the same category and component in
+different sources, so BlackScope asks you to decide. Copy the two IDs from this list. `kept` is the
+one titled "Members can open another member's booking":
 
 ```sh
 blackscope findings duplicates "$record"
@@ -74,9 +70,7 @@ A source can say that a finding is verified, fixed, suppressed or absent. That
 is shown as a source claim and never changes the state. An item missing from a
 later file is reported as not present in that file, never as fixed.
 
-Names are what you typed. They are compared without regard to case or extra
-spaces, but nobody is authenticated. An agreement on who reviews what is yours
-to keep.
+Names are what you typed. Case and extra spaces do not count, but nobody is authenticated.
 
 ## Prepare your own files
 
@@ -114,25 +108,17 @@ baseline state. Other properties are counted as ignored. Remote URIs, embedded
 file contents and external property files are never stored or opened. The rule ID
 is used as the category.
 
-Rules are read from the tool and its extensions. A result's rule ID decides, even
-if its index points to another rule. If that rule is not listed, or several
-different rules share its ID and no index picks one, BlackScope does not guess.
-The result keeps its own rule ID as title and gets SARIF's default level,
-`warning`, which is medium, unless it states a level or kind. Import counts these
-results as `unresolved rules` under "Ignored input". A result that names no rule at
-all is titled "(no rule given)" and is never merged with another.
+A result's rule ID decides, even if its index points to another rule. If that rule is not listed, or
+several rules share its ID and no index picks one, BlackScope does not guess: the result keeps its rule
+ID as title and gets SARIF's default level, `warning`, which is medium, unless it states another. Import
+counts these as `unresolved rules` under "Ignored input". A result that names no rule at all is titled
+"(no rule given)" and is never merged with another.
 
-Two results without a stored file location are the same only if everything else
-in them is equal, including fields BlackScope does not store, such as a line in
-a file named only by its position. A field BlackScope does not know counts too.
-
-If a result names a file, a request or something else by its position in a list,
-what the list holds there is compared, because the next scan can list something
-else there. A position that leads to nothing equals no other, so such a result is
-a new suspected item in every new file, unless it also gives the name.
-
-If different rules share the rule ID and the result does not say which one it
-means, all of them are compared, in any order.
+**When two results are the same.** Without a stored file location, everything else in them must be equal,
+also fields that BlackScope does not store or know. If a result names a file or something else by its
+position in a list, what stands there is compared. A position that leads to nothing equals no other, so
+such a result is a new suspected item in every new file. If several rules share the rule ID, all of them are
+compared.
 
 Not compared, because they may change with every scan:
 
@@ -141,17 +127,11 @@ Not compared, because they may change with every scan:
 - the `id` of a location, unless the message or another location refers to it
 - the position of a rule, tool component or taxon in a list if it is also named
 
-Level, kind, baseline state and suppressions are stored, and a difference in them
-does not make a second item. Partial fingerprints are compared here, but no
-command or export shows them.
-
-An item ID is made from text that is shown, never from these other fields, so an
-export cannot confirm a guess about them.
-
-If anything else differs, the results stay two items. With the same rule,
-component and message they are listed as suspected duplicates, with the reason
-`same-message-without-location`. Two items that one file lists separately, with
-nothing in that file to link them, are not suspected later.
+A difference in level, kind, baseline state or suppressions does not make a second item. If anything else
+differs, the results stay two items. With the same rule, component and message they are listed as suspected
+duplicates, with the reason `same-message-without-location`. Two items that one file lists apart, with nothing
+in it to link them, are not suspected later. Partial fingerprints are compared, but never shown. An item ID is
+made only from text that is shown, so an export cannot confirm a guess about the rest.
 
 ## Decide what to look at next
 
@@ -179,9 +159,9 @@ left empty in it, and the command is refused until you fill them in.
 
 ## What redaction covers
 
-Redaction is a safety net, not a cleaner. Sanitize the file first. BlackScope removes
-the formats below, marks some other text as doubtful, and cannot see the rest. No
-import or export is known to be free of secrets.
+Redaction is a safety net, not a cleaner. BlackScope removes the formats below, marks some other text as
+doubtful, and cannot see the rest. **No import or export is known to be free of secrets.** In
+[tests](measurements.md#how-far-redaction-goes) some stayed.
 
 Every string from the file, and every name, reason and reference you type, is
 checked before it is written. Characters that control a terminal or draw nothing
@@ -511,14 +491,9 @@ Each change is one numbered file in `~/.blackscope/RECORD/`. It is saved whole o
 not at all, also when a command covers many items. After an interruption, run
 `status` and repeat the command if the change is missing.
 
-Each change carries the hash of the one before it, and `findings-head.json` holds
-the number of changes and the last hash, or the one before if the last command
-was interrupted. An edited, missing or reordered file blocks further use, also
-when the newest changes or the head file were removed. One case is not noticed:
-the last change is lost after an interruption, before another change was made.
-
-This only compares the files with each other. If someone replaces every file consistently, for example
-with an older complete copy of the record, BlackScope cannot detect it. Keep an
+The changes are linked by hashes. An edited, missing or reordered file blocks further use, also when the
+newest ones were removed. Two cases are **not** noticed: the last change is lost after an interruption, before
+another was made, and somebody replaces every file consistently, for example with an older complete copy. Keep an
 export elsewhere if you need to notice that.
 
 `export` writes `findings.json`, `findings.md` and `findings.sarif` in the same
@@ -532,6 +507,6 @@ you type after `--by` or `--reason` can also stay in your shell history.
 
 `blackscope revoke` stops all use, including export. If it is refused because another
 command is saving, the record is not withdrawn yet: repeat it. `blackscope retention` and
-`blackscope delete` then work [as for other records](assessment-workflow.md#private-retention)
+`blackscope delete` then work [as for other records](reviews.md#private-retention)
 and remove the exports in the folder too. Your original input files and any copies
 you made are yours to remove.

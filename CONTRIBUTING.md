@@ -36,7 +36,7 @@ Run these as well when they apply:
 | Records, storage, reports or the version | `python -I scripts/upgrade_check.py` after committing. Needs full Git history, no network, about 2 to 4 minutes. |
 | Package files | Add new modules to `MODULES` in `build_support/backend.py`. The build refuses files it does not know. |
 | A pinned tool | Update the requirements file or `scripts/offline_checks.py`, then `PINS` in `scripts/audit.py`, `scripts/inventory.py` and [the license list](THIRD_PARTY_LICENSES.md). Run `python -I scripts/inventory.py`, `python -I scripts/audit.py --pypi` and `python -I scripts/advisories.py`. The last two use the network. |
-| The workflow | The [offline scanners](docs/audits.md) |
+| The workflow | The [secret and workflow scanners](#secret-and-workflow-scanners) |
 
 Add a passing and a refused case for every new boundary. In the pull request,
 explain assumptions, effects on evidence, license changes and what is not
@@ -53,6 +53,33 @@ It recognizes common secret formats and whole BlackScope JSON records. It can
 miss excerpts, nested or compressed data and identifiers, and it does not read
 history or ignored files. Keep `.blackscope`, copies and saved command output
 outside the checkout, and never force-add an ignored file.
+
+## Secret and workflow scanners
+
+CI runs Gitleaks and zizmor on every change. To run them yourself, use a throwaway Ubuntu 24.04 machine
+and only a commit that you have read:
+
+```sh
+set -eu
+umask 077
+tools="$(mktemp -d)"
+trap 'rm -rf -- "$tools"' EXIT
+curl -qfsSL --proto '=https' --proto-redir '=https' --max-time 90 \
+  https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+  -o "$tools/gitleaks_8.30.1_linux_x64.tar.gz"
+curl -qfsSL --proto '=https' --proto-redir '=https' --max-time 90 \
+  https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz \
+  -o "$tools/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+python3.12 -I scripts/offline_checks.py "$tools"
+```
+
+The helper checks the hashes of the archives and programs, copies only the committed files and runs each tool
+without a network. That is not a sandbox for files. It refuses links, submodules and settings that would switch
+Gitleaks rules off, and prints no findings, only whether there are any. A failure can be a finding **or** a
+problem of the machine, so look into it privately. It does not see history, uncommitted or ignored files.
+
+If it says that network namespaces are not allowed, an administrator must permit them. Ubuntu 24.04 blocks them
+by default. Never fall back to scanning with a network.
 
 ## Build files to hand to someone
 

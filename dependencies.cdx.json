@@ -9,7 +9,7 @@
       "bom-ref": "blackscope",
       "name": "blackscope",
       "version": "0.6.0.dev0",
-      "description": "Authorized configuration review and single-resource HTTPS metadata",
+      "description": "Offline check of your own code for common weaknesses and outdated cryptography, with private reports",
       "licenses": [
         {
           "license": {
