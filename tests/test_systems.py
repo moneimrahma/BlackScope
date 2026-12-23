@@ -51,6 +51,11 @@ class Offers(unittest.TestCase):
             self.assertEqual(asked, [(stream.fileno(), 51)])
             with patch.object(fcntl, "fcntl", side_effect=OSError(errno.ENOTSUP, "x")):
                 system.flush(stream.fileno())
+            with (
+                patch.object(fcntl, "fcntl", side_effect=OSError(errno.EIO, "x")),
+                self.assertRaises(OSError),
+            ):
+                system.flush(stream.fileno())
         with tempfile.TemporaryDirectory() as folder:
             with open(Path(folder) / "file", "wb") as stream:
                 stream.write(b"text")

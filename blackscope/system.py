@@ -1,5 +1,6 @@
 """What the systems that BlackScope runs on do in different ways."""
 
+import errno
 import fcntl
 import functools
 import os
@@ -60,5 +61,7 @@ def flush(fd):
     if MAC:
         try:
             fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
-        except OSError:
-            return  # Not every disk can do it.
+        except OSError as error:
+            # Not every disk can do it. Any other answer means that it was not saved.
+            if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY):
+                raise
