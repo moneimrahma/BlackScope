@@ -475,11 +475,24 @@ def crowded(labels):
     return sum(label[0] != "not" for label in labels) < MAX_CLEAN
 
 
+# A label: a library made something of the value, and nobody knows what.
+OPAQUE = "opaque "  # and the name of what the library has
+DOUBTS = set()  # all such labels that were given
+
+
+def doubted(start, name):
+    label = start + name
+    DOUBTS.add(label)
+    return label
+
+
 def joined(before, after):
     """Labels from before a step and from after it. A folder test counts only if .. was
     worked out before it."""
     if WORKED_OUT in after and BEGINS in before and WORKED_OUT not in before:
         before -= {BEGINS}
+    if not (DOUBTS.isdisjoint(before) or DOUBTS.isdisjoint(after)):
+        after -= DOUBTS  # one is enough for a question
     return before | after
 
 

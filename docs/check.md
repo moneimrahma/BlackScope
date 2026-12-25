@@ -304,7 +304,7 @@ report names the files where something was cut.
 | --- | --- |
 | Size of one file | 1 MiB for code, 32 MiB for lists of packages |
 | One file | 20 seconds of processor time and 1 GiB of memory for each part that reads it |
-| Judging all files together | 60 seconds of processor time for each part |
+| Judging all files together | 90 seconds of processor time for each part |
 | One project | 200,000 files and 15 minutes of reading |
 
 BlackScope is built for projects of up to about 2,000 files. Far larger ones are read only in

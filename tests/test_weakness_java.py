@@ -261,6 +261,22 @@ return null;"""
             with self.subTest(text):
                 self.route(f"return new URL({text}).openStream();", *expected)
 
+    def test_input_that_is_put_into_a_text(self):
+        text = (
+            WEB
+            + """import java.sql.*;
+@RestController class A {
+  private final Connection db;
+  A(Connection db) { this.db = db; }
+  @GetMapping("/rooms") ResultSet rooms(@RequestParam String name) throws Exception {
+    String text = "SELECT id FROM rooms WHERE name = '{name}'".replace("{name}", name);
+    return db.createStatement().executeQuery(text);
+  }
+}
+"""
+        )
+        self.check(text, ("sql-injection", "A.java", 9, "check"))
+
     def test_answers(self):
         head = "import org.springframework.web.bind.annotation.*;\n"
         method = (

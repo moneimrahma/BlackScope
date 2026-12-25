@@ -488,6 +488,7 @@ class Routes:
         """{part of a value: rules for which it is safe}"""
         found = {}
         given = self.flow.solve(unit, value)
+        self.flow.use("turns", unit.id)
         if not given and not self.flow.turns[unit.id]:
             return {(): ALWAYS}  # known once that function was worked on
         for item in given:

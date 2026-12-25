@@ -457,7 +457,7 @@ class Guide(Checked):
             weakness_scan.CONNECT_SECONDS,
             crypto_walk.MAX_SECONDS,
         )
-        self.assertEqual(limits, (20, 200_000, 32, 8, 60, 900))
+        self.assertEqual(limits, (20, 200_000, 32, 8, 90, 900))
 
 
 class Tracking(Checked):

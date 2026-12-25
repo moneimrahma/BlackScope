@@ -19,6 +19,7 @@ from .weakness_units import (
     PLACES,
     UNSURE,
     WORKED_OUT,
+    doubted,
     entry,
     more_than_dots,
     own_path,
@@ -554,7 +555,7 @@ def decoded(labels):
             known = "*" in clean or WORKED_OUT in clean
             if "path-traversal" in clean & labels and not known:
                 # Perhaps by a pattern without %, and then nothing is left to decode.
-                some |= {UNSURE + "unquote"}
+                some |= {doubted(UNSURE, "unquote")}
             found[(), base, path, False, lead, frozenset(some)] = trail
         return found or None
 
@@ -654,12 +655,14 @@ def doubts(full, holds=None):
     name = full.rpartition(".")[2]
     if full.startswith(("os.", "pathlib.")):
         return NOTHING  # that a file is there does not say that it may be read
-    return frozenset((UNSURE + name,)) if holds and FINDS.match(name) else NOTHING
+    return (
+        frozenset((doubted(UNSURE, name),)) if holds and FINDS.match(name) else NOTHING
+    )
 
 
 def says(name):
     """sanitize_path(x)"""
-    return frozenset((UNSURE + name,)) if GIVES_CLEAN.match(name) else NOTHING
+    return frozenset((doubted(UNSURE, name),)) if GIVES_CLEAN.match(name) else NOTHING
 
 
 SPECIAL = {

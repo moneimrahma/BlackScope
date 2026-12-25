@@ -10,6 +10,7 @@ import re
 import time
 from collections import defaultdict
 from dataclasses import replace
+from functools import partial
 from heapq import heappop, heappush
 from itertools import takewhile
 
@@ -43,6 +44,7 @@ from .weakness_rules import (
 from .weakness_units import (
     BEGINS,
     DOUBT,
+    DOUBTS,
     EVERY,
     FIELDS,
     HANDLED,
@@ -65,6 +67,7 @@ from .weakness_units import (
     WITHIN,
     WORKED_OUT,
     cleaned,
+    doubted,
     entry,
     led,
 )
@@ -72,6 +75,7 @@ from .weakness_units import (
 NAME = "flow"
 MAX_VALUE = 36
 MAX_KNOWN = 24
+MAX_WAYS = 3  # with different checks, to the same place
 BUNDLED = 300  # functions in one file of JavaScript
 MAX_TURNS = 12
 MAX_TARGETS = 24
@@ -112,10 +116,10 @@ WORST = (
     "command-injection code-injection unsafe-deserialization sql-injection "
     "path-traversal ssrf xss open-redirect"
 ).split()
-# The scan stops a detector after 60. What was found until then is kept. Reading the
+# The scan stops a detector after 90. What was found until then is kept. Reading the
 # units of all files is part of both.
-SECONDS = 54
-FIRST = 42  # for the first turn, after which the results so far are worked out again
+SECONDS = 84
+FIRST = 66  # for the first turn, after which the results so far are worked out again
 READING = 30  # for reading alone, so that time is left to follow what was read
 # With more functions than this, those that nothing asks for are left aside.
 MANY = 4000
@@ -179,7 +183,6 @@ CLEAN = Clean()
 OWN_SIGN = re.compile(r"\.(?:hash|search)$|^document\.referrer$")
 PARTNERS = ("redirect_uri",), ("redirectUri",)  # what OAuth calls it
 SLASHED = frozenset(("raw", "query", "body", "field", "input"))
-# A label: a library made something of the value, and nobody knows what.
 # What these make of a value is known. It can do the same harm.
 KEEPS = frozenset(
     "sub re.sub re.subn urllib.parse.urlunsplit json.dumps json.loads markdown.markdown markdown2.markdown copy.copy "
@@ -332,6 +335,15 @@ def connect(project):
     return Flow(project).run()
 
 
+def part(path):
+    """Files of which no value gets into those of another part, as a name. Each part can
+    be followed in a process of its own."""
+    language = weakness_code.language(path)
+    if language in (weakness_code.JAVASCRIPT, weakness_code.TYPESCRIPT):
+        return weakness_code.JAVASCRIPT
+    return language if language in weakness_code.LINK else weakness_code.PYTHON
+
+
 def address(args, name):
     """The type of a parameter in the address: <int:id>, {id:int}, or "text"."""
     texts = [i[1][1] for v, _ in args[:1] for i in v if i[1][0] == "const"]
@@ -364,23 +376,92 @@ def add(found, key, trail):
     """Keep the shortest way for each entry."""
     known = found.get(key)
     if known is None:
-        if key[5] and fewer(found, key):
-            return
+        if key[5] and (*key[:5], NOTHING) in found:
+            return  # the same without a check can do all that this can
         most = MAX_VALUE if key[1][0] in ("input", "param") else MAX_KNOWN
         if len(found) >= most:
             # Room for input is worth more than one more thing a value can be. The
             # fields of an object do not take the room of what the value itself can be.
-            if key[0] or sum(not at for at, *_ in found) >= most:
+            if key[0]:
+                return
+            kept = type(found) is Value
+            if kept and found.full >= most:
+                return
+            plain = sum(not at for at, *_ in found)
+            if plain >= most:
+                if kept:
+                    found.full = plain
                 return
         found[key] = trail
     elif len(trail) < len(known):
         found[key] = trail
 
 
-def fewer(found, key):
-    """Whether the same is there already with fewer checks. It can do all this can."""
-    same, clean = key[:5], key[5]
-    return any(k[5] < clean and k[:5] == same for k in found)
+class Value(dict):
+    """What a value can be, while it is worked out. Nothing is taken out of it."""
+
+    __slots__ = ("full",)
+
+    def __init__(self):
+        self.full = 0  # entries that are no fields, once there is no room for more
+
+
+class Table(dict):
+    """The entries of a value that several units read. Of the ways in which the same
+    input gets there, only those stay that have fewer checks than others."""
+
+    __slots__ = ("times", "ways", "wide")
+
+    def __init__(self):
+        self.wide = set()  # entries whose one way stands for all others
+        self.ways = {}  # {entry without its labels: [labels]}
+        self.times = 0  # it changed
+
+    def put(self, key, trail):
+        """Whether this says something new."""
+        if key in self:
+            if len(trail) < len(self[key]):
+                self[key] = trail
+            return False
+        same, clean = key[:5], key[5]
+        ways = self.ways.get(same)
+        if ways is None:
+            add(self, key, trail)
+            if key not in self:
+                return False
+            self.ways[same] = [clean]
+        else:
+            if "*" in clean or any(way <= clean for way in ways):
+                return False
+            if same in self.wide and ways[0] - DOUBTS - {DOUBT} <= clean:
+                if not clean < ways[0] or DOUBT in clean or clean & DOUBTS:
+                    return False
+            left = [way for way in ways if not (clean < way or "*" in way)]
+            if len(left) >= MAX_WAYS or left and same in self.wide:
+                left, clean = [], weakest([*left, clean])
+                self.wide.add(same)
+            for way in ways:
+                if way not in left:
+                    del self[(*same, way)]
+            self[(*same, clean)] = trail
+            self.ways[same] = [*left, clean]
+        self.times += 1
+        return True
+
+    def drop(self, key):
+        del self[key]
+        self.ways[key[:5]].remove(key[5])
+        if not self.ways[key[:5]]:
+            del self.ways[key[:5]]
+            self.wide.discard(key[:5])
+
+
+def weakest(ways):
+    """What holds on each of these ways, and a doubt if there is one on any."""
+    found = frozenset().union(*ways)
+    doubts = found & DOUBTS
+    kept = frozenset.intersection(*map(frozenset, ways)) | found & {DOUBT}
+    return kept - DOUBTS | {max(doubts)} if doubts else kept
 
 
 def naming(first, entries):
@@ -440,13 +521,13 @@ class Flow:
                     except RecursionError:
                         project.partial(path, "too-complex")
         self.units = {u.id: u for f in self.files.values() for u in f.units}
-        self.results = defaultdict(dict)
-        self.returns = defaultdict(dict)
-        self.effects = defaultdict(dict)
+        self.results = defaultdict(Table)
+        self.returns = defaultdict(Table)
+        self.effects = defaultdict(Table)
         self.sinks = defaultdict(dict)
         self.fewest = defaultdict(set)  # the labels of each entry of sinks, by the rest
-        self.facts = defaultdict(dict)  # what callers hand over, apart from input
-        self.fields = defaultdict(dict)
+        self.facts = defaultdict(Table)  # what callers hand over, apart from input
+        self.fields = defaultdict(Table)
         self.readers = defaultdict(set)
         self.turns = defaultdict(int)
         self.queue, self.queued = [], set()
@@ -455,7 +536,7 @@ class Flow:
         self.order, self.now = {}, (0, -1)
         self.unread = set()  # files that were not worked on to the end
         self.doubtful = {}  # {unit: name of a decorator}, whose input a framework checks in a way unknown
-        self.bundled = set()  # files whose functions wait until all others are done
+        self.lateness = {}  # {path: 1 for tests, 2 for libraries}, after all others
         self.found = {}
         self.callers = defaultdict(set)  # {unit: (unit, number) of each call}
         self.dependencies = set()  # units that a framework calls for a parameter
@@ -468,6 +549,13 @@ class Flow:
         self.full = {}
         self.known = {}  # names of libraries, which stay the same
         self.memo = {}  # values that cannot change while one unit is worked on
+        # What the value under work was made from and since when it holds, and the same
+        # for each kept value.
+        self.trace, self.since, self.memo_from, self.tests_from = set(), 0, {}, {}
+        # When entries of the tables changed, and {unit: {call: (when, what it read)}}.
+        self.clock, self.when, self.looked = 0, {}, {}
+        self.received = None  # (call under work, value before its dot)
+        self.sets, self.sets_from, self.testing = {}, {}, 0  # what labels say together
         self.partly = {}  # the same, while a value that needs them is worked out
         self.short = False  # whether something was left out of the last value
         self.tests = {}  # what a label means, while one unit is worked on
@@ -495,9 +583,8 @@ class Flow:
         units = sorted(self.sorted(), key=lambda key: (test[key[0]], key[1] > 0))
         self.order = {key: number for number, key in enumerate(units)}
         self.limit, done, rest = FIRST, True, units
-        self.bundled = {
-            path for path, found in self.files.items() if bundled(path, found)
-        }
+        self.lateness = {path: 1 for path in test if test[path]}
+        self.lateness |= {p: 2 for p, one in self.files.items() if bundled(p, one)}
         if len(units) > MANY:
             near = {
                 u for u in self.reached() | {(p, 0) for p in test} if not test[u[0]]
@@ -864,6 +951,7 @@ class Flow:
             self.unit = owner
             self.memo.clear()
             self.tests.clear()
+            self.sets.clear()
             for value in self.handed_by(maker, maker.sites[place], unit, number):
                 outer = (), None, path, True, "", NOTHING
                 parts = [one for item in value for one in self.compose(outer, item)]
@@ -882,8 +970,30 @@ class Flow:
         """Whether a visitor chooses this parameter, as far as calls of it show."""
         key = "chosen", base
         if key not in self.memo:
-            self.memo[key] = self.chosen_by_calls(base)
+            self.traced(
+                self.memo_from, key, lambda: self.chosen_by_calls(base), self.memo
+            )
+        else:
+            self.again(self.memo_from[key])
         return self.memo[key]
+
+    def again(self, kept):
+        """A kept value is used, with all that it was made from."""
+        since, read = kept
+        self.trace |= read
+        if since < self.since:
+            self.since = since
+
+    def traced(self, table, key, make, values):
+        """Keep a value together with what it was made from."""
+        before = self.trace, self.since
+        self.trace, self.since = set(), self.clock
+        try:
+            values[key] = make()
+        finally:
+            table[key] = inside = self.since, self.trace
+            self.trace, self.since = before
+            self.again(inside)
 
     def chosen_by_calls(self, base):
         waiting, seen = [base], {base}
@@ -965,8 +1075,9 @@ class Flow:
         for table in (self.results, self.returns, self.effects, self.fields):
             for value in table.values():
                 for item in [e for e in value if e[1][0] in ("input", "param")]:
-                    del value[item]
+                    value.drop(item)
         self.sinks.clear()
+        self.looked.clear()
         self.fewest.clear()
         self.variables.clear()
         self.made_of.clear()
@@ -1000,13 +1111,15 @@ class Flow:
             if self.spent():
                 self.leave(gaps)
                 return False
-            if self.queue[0][0] and self.elapsed() > self.limit * 2 / 3:
+            if self.queue[0][0] == 2 and self.elapsed() > self.limit * 2 / 3:
                 self.leave(gaps)  # the rest of the time is for the project's own code
                 break
             _, turn, number, key = heappop(self.queue)
             self.now = turn, number
             self.queued.discard(key)
             self.turns[key] += 1
+            if self.turns[key] == 1:
+                self.changed(("turns", key))
             if self.turns[key] > MAX_TURNS:
                 continue
             self.unit, cut = key, False
@@ -1070,11 +1183,12 @@ class Flow:
             self.queued.add(key)
             turn, now = self.now
             number = self.order[key]
-            late = key[0] in self.bundled
+            late = self.lateness.get(key[0], 0)
             heappush(self.queue, (late, turn + (number <= now), number, key))
 
     def use(self, *key):
         """The unit that is worked on depends on this."""
+        self.trace.add(key)
         if self.unit is not None:
             self.readers[key].add(self.unit)
         if self.aside:
@@ -1084,16 +1198,16 @@ class Flow:
 
     def grow(self, table, key, value, *name):
         """Add to a table. Units that read this entry are looked at again."""
-        known, before = table[key], len(table[key])
-        for item, trail in value.items():
-            add(known, item, trail)
-        if len(known) > before:
+        known = table[key]
+        if any([known.put(item, trail) for item, trail in value.items()]):
             self.changed(name)
 
     def changed(self, key):
         waiting = [key]
+        self.clock += 1
         while waiting:
             key = waiting.pop()
+            self.when[key] = self.clock
             for unit in self.readers.get(key, ()):
                 self.enqueue(unit)
             for other in self.made_of.pop(key, ()):
@@ -1109,7 +1223,8 @@ class Flow:
             return known
         if key in self.half:
             # Worked out within the same circle. The way into it has all of it.
-            found, cycle = self.half[key]
+            found, cycle, deps = self.half[key]
+            self.trace |= deps
             self.cycle = min(self.cycle, cycle)
             return found
         level = len(self.open)
@@ -1131,7 +1246,7 @@ class Flow:
                 self.made_of[one].add(key)
         else:
             self.deps |= deps
-            self.half[key] = found, cycle
+            self.half[key] = found, cycle, deps
         if not level:
             self.half = {}
             self.cycle = min(self.cycle, cycle if cycle < level else self.cycle)
@@ -1236,6 +1351,7 @@ class Flow:
             return
         self.dependencies.add(target)
         self.fed(unit, source, [], rules)
+        self.looked.pop(target, None)
         self.enqueue(target)
 
     def given(self, unit, number, rules):
@@ -1291,7 +1407,7 @@ class Flow:
 
     def solve(self, unit, value, depth=0):
         """{entry: trail} with calls, variables and names replaced by what they are."""
-        found = {}
+        found = Value()
         if depth > MAX_DEPTH:
             self.short = True
             return found
@@ -1318,11 +1434,12 @@ class Flow:
         # The results of this unit can still grow. Everything else stays as it is.
         if self.open:
             # A variable for several units notes what it depends on.
-            found = {}
+            found = Value()
             self.read_base(unit, base, path, depth, found)
             return found
         if base[0] == "call" and base[1] == self.unit:
-            key = *key, len(self.results.get((base[1], base[2]), ()))
+            known = self.results.get((base[1], base[2]))
+            key = *key, known.times if known else 0
         return self.remember(
             key, lambda found: self.read_base(unit, base, path, depth, found)
         )
@@ -1334,15 +1451,23 @@ class Flow:
         the value that led into the circle is complete.
         """
         if key in self.memo:
+            self.again(self.memo_from[key])
             return self.memo[key]
         if key in self.partly:
             self.short = True
             return dict(self.partly[key])
         first, before, self.short = not self.partly, self.short, False
-        self.partly[key] = found = {}
-        make(found)
+        self.partly[key] = found = Value()
+        outside = self.trace, self.since
+        self.trace, self.since = set(), self.clock
+        try:
+            make(found)
+        finally:
+            inside = self.since, self.trace
+            self.trace, self.since = outside
+            self.again(inside)
         if first or not self.short:
-            self.memo[key] = found
+            self.memo[key], self.memo_from[key] = found, inside
             del self.partly[key]
         if first:
             self.partly.clear()
@@ -1405,6 +1530,8 @@ class Flow:
         if kind == "call":
             if base[1] != self.unit:
                 self.use("call", base[1], base[2])
+            else:
+                self.trace.add(base)
             return self.results.get((base[1], base[2]), {})
         if kind == "put":
             self.use("call", base[1], base[2:])
@@ -1499,7 +1626,9 @@ class Flow:
             name = unit.name.rpartition(".")[2]
             texts = [t for v, _ in site.args for t in weakness_units.constants(v)]
             if not labels and self.throws(unit):
-                labels = {UNSURE + name}  # it refuses something, and nobody knows what
+                labels = {
+                    doubted(UNSURE, name)
+                }  # it refuses something, and nobody knows what
             for text in (texts or [None]) if labels else ():
                 yield text, labels  # None: every field
 
@@ -1783,8 +1912,18 @@ class Flow:
 
     def labels(self, unit, clean, depth):
         """Replace tests by the rules for which they make a value safe."""
+        if clean in self.sets:
+            self.again(self.sets_from[clean])
+            return self.sets[clean]
         if all(isinstance(label, str) for label in clean):
             return clean
+        if self.testing:  # a test that is under way can lack something
+            return self.labels_of(unit, clean, depth)
+        make = partial(self.labels_of, unit, clean, depth)
+        self.traced(self.sets_from, clean, make, self.sets)
+        return self.sets[clean]
+
+    def labels_of(self, unit, clean, depth):
         found = set()
         for label in sorted(clean, key=repr) if len(clean) > 1 else clean:
             if isinstance(label, str) or label[0] == "not":
@@ -1796,12 +1935,24 @@ class Flow:
             elif label[0] == "both":
                 ways = [self.labels(unit, frozenset(way), depth) for way in label[1:]]
                 found |= frozenset.intersection(*map(frozenset, ways))
+                if all(not DOUBTS.isdisjoint(way) for way in ways):
+                    found |= ways[0] & DOUBTS
             elif label in self.tests:
+                self.again(self.tests_from[label])
                 found |= self.tests[label]
             elif depth < MAX_TESTS:
-                self.tests[label] = NOTHING  # a test that depends on itself
-                self.tests[label] = self.tested(label, depth + 1)
+                # A test that depends on itself says nothing.
+                self.tests[label] = NOTHING
+                self.tests_from[label] = self.clock, NOTHING
+                make = partial(self.tested, label, depth + 1)
+                self.testing += 1
+                try:
+                    self.traced(self.tests_from, label, make, self.tests)
+                finally:
+                    self.testing -= 1
                 found |= self.tests[label]
+        if len(doubts := found & DOUBTS) > 1:
+            found -= doubts - {max(doubts)}  # one is enough for a question
         return frozenset(found)
 
     def tested(self, label, depth):
@@ -1812,7 +1963,7 @@ class Flow:
             found = set()
             ways.append(found)
             if not rules.vague and (asked := self.doubts(target, rules, kind)):
-                found.add(UNSURE + asked)
+                found.add(doubted(UNSURE, asked))
             if target[0] == "unit":
                 callee = self.units[target[1]]
                 if receiver and receiver[1][0] == "param" and not callee.owner:
@@ -1857,8 +2008,8 @@ class Flow:
                         found |= guard.rules
                         break
         # Which of them it is depends on the caller, so all of them have to say it.
-        doubted = {label for found in ways for label in found if unsure(label)}
-        return set.intersection(*ways) | doubted if ways else set()
+        asked = {label for found in ways for label in found if unsure(label)}
+        return set.intersection(*ways) | asked if ways else set()
 
     def doubts(self, target, rules, kind):
         """The name of a call that may refuse bad values in a way nobody followed."""
@@ -2071,16 +2222,39 @@ class Flow:
         """Returns whether the time ended before the end of the unit."""
         rules = self.language(unit)
         self.tests.clear()
+        self.sets.clear()
         self.memo.clear()
-        self.handler(unit, rules)
+        looked = self.looked.setdefault(unit.id, {})
+        if self.stale(looked, "handler"):
+            looked.clear()  # it says which parameters are input
+            self.look(looked, "handler", partial(self.handler, unit, rules))
         for _ in range(2 if unit.again else 1):
             for number, site in enumerate(unit.sites):
                 if number % 16 == 15 and self.spent():
                     return True
-                self.call(unit, number, site, rules)
+                if self.stale(looked, number):
+                    make = partial(self.call, unit, number, site, rules)
+                    self.look(looked, number, make)
         if self.aside and unit.id[1]:
             for one in self.nested[unit.id]:
                 self.wake(one)
+        if self.stale(looked, "end"):
+            self.look(looked, "end", partial(self.end, unit))
+
+    def stale(self, looked, part):
+        """Whether something that this part of a unit read has changed since."""
+        if part not in looked:
+            return True
+        time, read = looked[part]
+        return any(self.when.get(key, 0) > time for key in read)
+
+    def look(self, looked, part, make):
+        self.trace, self.since, self.received = set(), self.clock, None
+        make()
+        looked[part] = self.since, self.trace
+
+    def end(self, unit):
+        """What a unit gives back, and what it puts into objects of others."""
         line = unit.lines.get(unit.id, unit.line)
         given = self.solve(unit, unit.returns)
         for sink in self.inserted.get(unit.id, ()):
@@ -2150,7 +2324,7 @@ class Flow:
             return
         args = [(self.solve(unit, value), spread) for value, spread in site.args]
         named = {name: self.solve(unit, value) for name, value in site.named.items()}
-        result = {}
+        result = Value()
         for target, receiver in self.targets(unit, site):
             if target[0] == "unit":
                 known = self.callers[target[1]]
@@ -2178,7 +2352,7 @@ class Flow:
     def same(self, unit, site, target):
         """The object of a call, without those that have another method of that name."""
         found, name = {}, self.last(site)
-        for item, trail in self.solve(unit, self.object(site)).items():
+        for item, trail in self.receiving(unit, site).items():
             if item[1][0] in ("new", "class") and not item[0] and not item[2]:
                 if target not in self.methods(item[1][1:], name):
                     continue
@@ -2436,7 +2610,7 @@ class Flow:
         base = item[1]
         if base[0] != "param" or base[1] != target:
             return {item: ()}
-        found = {}
+        found = Value()
         for inner, trail in bound.get(base[2], {}).items():
             for one, way in self.opened(item, inner):
                 for last in self.normal_name(one):
@@ -2500,7 +2674,7 @@ class Flow:
         own = None if unknown else rules.kinds.get(name + "()", name + "()")
         if own and own.count("()") > MAX_CHAIN and own not in rules.kinds.values():
             own = None  # x.a().b().c() would get longer with every turn
-        result = {}
+        result = Value()
         if own:
             base = self.source(rules, own, unit)
             trail = ()
@@ -2548,7 +2722,7 @@ class Flow:
             for item in value:
                 if item[1][0] in CARRIES:
                     return True
-        before = self.solve(unit, self.object(site))
+        before = self.receiving(unit, site)
         return any(item[1][0] in CARRIES for item in before)
 
     def through(self, unit, site, name, receiver, args, named, labels, result):
@@ -2560,7 +2734,7 @@ class Flow:
         kept = rules.passes and last not in rules.passes
         stored = name.startswith(("globalThis.", "global."))  # by the app itself
         kept = kept and (site.awaited or "()" in name or name[:1] in "~?" or stored)
-        before = dict(self.solve(unit, self.object(site)))
+        before = dict(self.receiving(unit, site))
         if last == "toString":
             before = self.whole(before)
         visitors = ("input", "param")
@@ -2609,7 +2783,7 @@ class Flow:
             known = known or name[:1] in "?~" or BUILT_IN.match(name)
         if rules.vague:  # the language has a say of its own about unknown calls
             known = True
-        opaque = NOTHING if known else frozenset((OPAQUE + last,))
+        opaque = NOTHING if known else frozenset((doubted(OPAQUE, last),))
         if last in READS and carries is not None:
             handed = given[1:]  # the first one is only the key
         elif not text and LOOKUP.match(last):
@@ -2622,10 +2796,7 @@ class Flow:
                 if base[0] in ("input", "param"):
                     clean -= {FIELDS}
                     ahead = front + (UNKNOWN if front and number else "")
-                    some = labels
-                    if not any(str(label).startswith(OPAQUE) for label in clean):
-                        some = labels | opaque  # one is enough for a question
-                    clean = weakness_units.joined(clean, some)
+                    clean = weakness_units.joined(clean, labels | opaque)
                     item = (), base, path, False, ahead + lead, clean
                     add(result, item, trail)
         self.callbacks(unit, site, before, given, result, not kept)
@@ -2653,6 +2824,12 @@ class Flow:
                     if facts and target.name in facts.units[0].vars:
                         made = facts.units[0]
                         waiting.append((made, made.vars[target.name]))
+
+    def receiving(self, unit, site):
+        """The value before the dot. All targets of a call ask for it."""
+        if self.received is None or self.received[0] is not site:
+            self.received = site, self.solve(unit, self.object(site))
+        return self.received[1]
 
     @staticmethod
     def object(site):
@@ -2712,7 +2889,7 @@ class Flow:
             sinks = [one for sink in sinks for one in weighed(sink, args)]
         for sink in sinks or ():
             if "this" in sink.args:
-                named = {**named, "this": self.solve(unit, self.object(site))}
+                named = {**named, "this": self.receiving(unit, site)}
             if not sure and not self.applies(sink, args, named):
                 continue
             excused = self.language(unit).excused
@@ -2862,8 +3039,7 @@ class Flow:
                 ways.add(clean)
                 if self.aside:
                     self.callers_of(base[1])
-                for unit in self.readers.get(("sinks", base[1]), ()):
-                    self.enqueue(unit)
+                self.changed(("sinks", base[1]))
             return
         if base[0] != "input" or sink.kinds and base[1] not in sink.kinds:
             return
